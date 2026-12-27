@@ -151,11 +151,8 @@ export async function onRunStarted(env: Env, input: RunEventInput): Promise<void
     runId: input.runId,
     runNumber: input.runNumber,
     title: `${input.taskName || "Scheduled task"} started`,
-    body:
-      (input.summary ?? "").trim().slice(0, 280) ||
-      `Run #${input.runNumber} is running.`,
-    deepLink:
-      input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+    body: (input.summary ?? "").trim().slice(0, 280) || `Run #${input.runNumber} is running.`,
+    deepLink: input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
     dedupeKey: `${input.scheduleId}:${input.runId}:started`,
   });
   if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);
@@ -192,8 +189,7 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
       body: wantsRecovery
         ? `${taskLabel} recovered on ${runLabel}. The machine finished and is asleep.${successSummary ? ` ${successSummary}` : ""}`
         : `${taskLabel} completed successfully on ${runLabel}. The machine finished and is asleep.${successSummary ? ` ${successSummary}` : ""}`,
-      deepLink:
-        input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+      deepLink: input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
       dedupeKey: `${input.scheduleId}:${input.runId}:${wantsRecovery ? "recovered" : "completed"}`,
     });
     if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);
@@ -242,8 +238,7 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
     title,
     body,
     errorCode: input.errorCode ?? "",
-    deepLink:
-      input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+    deepLink: input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
     dedupeKey: `${input.scheduleId}:${input.runId}:${input.status}`,
   });
   if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);

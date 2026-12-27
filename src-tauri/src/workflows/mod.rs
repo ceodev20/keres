@@ -7,6 +7,8 @@
 
 pub mod apps;
 pub mod authoring;
+pub mod authoring_service;
+pub mod authority;
 pub mod convert;
 pub mod migrate;
 pub mod model;

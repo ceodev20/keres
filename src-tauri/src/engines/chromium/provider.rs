@@ -84,6 +84,12 @@ impl ChromiumProvider {
     }
 }
 
+/// In a cloud runner image, any profile-specific Chromium variant resolves to
+/// the runtime packaged by the image instead of a desktop-only binary.
+fn use_resolved_cloud_browser(cloud_runner: bool, chromium_browser: Option<&str>) -> bool {
+    cloud_runner && chromium_browser.is_some_and(|value| !value.trim().is_empty())
+}
+
 impl RuntimeProvider for ChromiumProvider {
     fn id(&self) -> &str {
         "chromium"
@@ -105,7 +111,16 @@ impl RuntimeProvider for ChromiumProvider {
 
     fn spawn(&self, config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
         let launch_started = Instant::now();
+        let cloud_runner = std::env::var_os("KERES_CLOUD_RUNNER").is_some();
         let resolved = match config.chromium_browser.as_deref() {
+            // Cloud images ship Keres Chromium only. A profile's desktop
+            // browser choice (Edge, Chrome, Brave, ...) is kept on the
+            // desktop; cloud runs transparently use the managed runtime.
+            Some(_)
+                if use_resolved_cloud_browser(cloud_runner, config.chromium_browser.as_deref()) =>
+            {
+                self.resolved_executable()?
+            }
             Some(value) if !value.trim().is_empty() && value != "automatic" => {
                 self.manager.resolve_candidate(value)?
             }
@@ -287,6 +302,15 @@ mod tests {
         let caps = provider.capabilities();
         assert_eq!(caps.protocol, "cdp");
         assert!(caps.automation);
+    }
+
+    #[test]
+    fn cloud_runner_ignores_desktop_browser_variants() {
+        assert!(use_resolved_cloud_browser(true, Some("edge")));
+        assert!(use_resolved_cloud_browser(true, Some("chrome")));
+        assert!(use_resolved_cloud_browser(true, Some("managed")));
+        assert!(!use_resolved_cloud_browser(true, None));
+        assert!(!use_resolved_cloud_browser(false, Some("edge")));
     }
 
     #[test]

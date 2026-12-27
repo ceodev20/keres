@@ -21,6 +21,7 @@ mod lab;
 mod logging;
 mod mcp;
 mod mcp_app;
+mod media;
 mod network;
 mod notifications;
 #[cfg(test)]
@@ -764,6 +765,11 @@ pub fn run() {
             commands::human::human_recording_promote_preview,
             commands::human::human_recording_promote_apply,
             commands::human::human_recording_cancel_replay,
+            commands::authoring::workflow_authoring_draft_list,
+            commands::authoring::workflow_authoring_draft_get,
+            commands::authoring::workflow_authoring_draft_update,
+            commands::authoring::workflow_authoring_draft_update_steps,
+            commands::authoring::workflow_authoring_capture_control,
             commands::workflow::workflow_list,
             commands::workflow::workflow_plan,
             commands::workflow::workflow_import,
@@ -1111,6 +1117,42 @@ pub(crate) fn build_workspace_core(
     );
     watches.start();
 
+    // ADR-100: shared workflow authoring service (drafts, capture, proofs,
+    // task/watch/schedule creation, workspace files). One instance per
+    // workspace; MCP tools and UI both use it.
+    let authoring_events: crate::workflows::authoring_service::AuthoringEventSink = {
+        let app = app.cloned();
+        Arc::new(move |payload| {
+            if let Some(app) = app.as_ref() {
+                use tauri::Emitter;
+                let _ = app.emit(
+                    crate::workflows::authoring_service::AUTHORING_EVENT_CHANNEL,
+                    payload,
+                );
+            }
+        })
+    };
+    let authoring = workflows::authoring_service::WorkflowAuthoring::new(
+        storage.workspace_id.clone(),
+        storage.clone(),
+        Arc::clone(&human_recordings),
+        Arc::clone(&profiles),
+        Arc::clone(&agents),
+        Arc::clone(sessions),
+        Arc::clone(automation),
+        Arc::clone(&tasks),
+        Arc::clone(&watches),
+        Arc::clone(&enterprise),
+        Arc::clone(composio),
+        Arc::clone(&promote_stash),
+        authoring_events,
+    );
+    sessions.events().subscribe(Box::new({
+        let authoring = Arc::clone(&authoring);
+        move |event: &session::events::SessionEvent| authoring.on_session_event(event)
+    }));
+    automation.set_authoring_capture(Arc::clone(&authoring));
+
     let autonomy_settings = config.autonomy.clone();
     agents.runtime.apply_autonomy_settings(&autonomy_settings);
 
@@ -1130,5 +1172,6 @@ pub(crate) fn build_workspace_core(
         watches,
         replay_cancels: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         promote_stash,
+        authoring,
     }))
 }

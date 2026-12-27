@@ -86,7 +86,12 @@ export function WatchAreaDialog({
   if (!area) return null;
   const count = area.itemCount ?? 0;
   const label = area.text.trim().replace(/\s+/g, " ").slice(0, 60) || "this area";
-  const watch = buildWatch(profileId, { ...area, pageUrl: area.pageUrl ?? pageUrl }, developerMode, fields);
+  const watch = buildWatch(
+    profileId,
+    { ...area, pageUrl: area.pageUrl ?? pageUrl },
+    developerMode,
+    fields,
+  );
 
   async function addField() {
     if (!area || fieldBusy) return;
@@ -208,8 +213,8 @@ export function WatchAreaDialog({
           </div>
           {fields.length === 0 ? (
             <p className="text-[11px] text-muted">
-              Optional. Pick a title, price, author, or link inside one item and reuse it for
-              every new item.
+              Optional. Pick a title, price, author, or link inside one item and reuse it for every
+              new item.
             </p>
           ) : (
             fields.map((field, index) => (

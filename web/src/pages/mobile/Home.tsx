@@ -92,8 +92,17 @@ export function MobileHome() {
           <div className="mobile-card plan-locked-card">
             <div className="badge amber">Keres Cloud</div>
             <h2 style={{ marginTop: 10, fontSize: 16 }}>Unlock Keres Cloud with Plus or Pro</h2>
-            <p>Run tasks and open a cloud browser on a workspace runner. Upgrade to unlock Cloud, credits and Always-On workspaces.</p>
-            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+            <p>
+              Run tasks and open a cloud browser on a workspace runner. Upgrade to unlock Cloud,
+              credits and Always-On workspaces.
+            </p>
+            <Link
+              className="btn primary sm"
+              to="/mobile/settings"
+              style={{ marginTop: 8, justifySelf: "start" }}
+            >
+              See plans
+            </Link>
           </div>
         ) : status?.enabled && machine ? (
           <div className="hero-card">
@@ -160,7 +169,9 @@ export function MobileHome() {
           <div className="stat-tile">
             <p className="label">Usage balance</p>
             <p className="value">{credits !== null ? `${formatCredits(credits)} credits` : "—"}</p>
-            <p className="detail">{credits !== null ? "for cloud runs and managed AI" : "for cloud runs and managed AI"}</p>
+            <p className="detail">
+              {credits !== null ? "for cloud runs and managed AI" : "for cloud runs and managed AI"}
+            </p>
           </div>
         </div>
       </section>
@@ -227,6 +238,3 @@ export function MobileHome() {
     </>
   );
 }
-
-
-

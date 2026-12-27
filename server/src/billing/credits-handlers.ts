@@ -43,8 +43,7 @@ export function createCreditGateway(deps: CreditDeps) {
     const tenancyStore = deps.tenancyFor(env);
     try {
       // Operator preview/apply for duplicate plan lots. Preview never writes.
-      const adminReconcile =
-        /^\/v1\/admin\/orgs\/([^/]+)\/credits\/reconcile\/?$/.exec(path);
+      const adminReconcile = /^\/v1\/admin\/orgs\/([^/]+)\/credits\/reconcile\/?$/.exec(path);
       if (adminReconcile && (req.method === "GET" || req.method === "POST")) {
         if (!adminAuthorized(req, env)) {
           return fail("AUTH_REQUIRED", "Operator authorization required.", 401);
@@ -54,10 +53,7 @@ export function createCreditGateway(deps: CreditDeps) {
           return fail("AUTH_INVALID_REQUEST", "Organization reference is invalid.", 400);
         }
         const body = req.method === "POST" ? await readJson(req) : {};
-        const reconciliation = await service.reconcilePlanLots(
-          orgId,
-          req.method === "POST",
-        );
+        const reconciliation = await service.reconcilePlanLots(orgId, req.method === "POST");
         let refund: { refundedCredits: number; alreadyRefunded: boolean } | null = null;
         if (req.method === "POST" && typeof body.refundRunId === "string" && body.refundRunId) {
           const credits = amountOf(body.refundCredits);
@@ -140,20 +136,13 @@ export function createCreditGateway(deps: CreditDeps) {
         return json(await service.summary(orgId));
       }
 
-      const workspaceCredits = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/credits\/?$/.exec(
-        path,
-      );
+      const workspaceCredits = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/credits\/?$/.exec(path);
       if (workspaceCredits && req.method === "GET") {
         const accountId = await deps.verifySession(req, env);
         if (!accountId) return fail("AUTH_REQUIRED", "Sign in to view credits.", 401);
         const orgId = decodeURIComponent(workspaceCredits[1]);
         const workspaceId = decodeURIComponent(workspaceCredits[2]);
-        const access = await authorizeOrg(
-          tenancyStore,
-          accountId,
-          orgId,
-          "workspace.read",
-        );
+        const access = await authorizeOrg(tenancyStore, accountId, orgId, "workspace.read");
         const workspace = await tenancyStore.getWorkspace(workspaceId);
         if (!workspace || workspace.orgId !== orgId) {
           return fail("TENANCY_WORKSPACE_NOT_FOUND", "Workspace not found.", 404);
@@ -171,4 +160,3 @@ export function createCreditGateway(deps: CreditDeps) {
     }
   };
 }
-

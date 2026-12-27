@@ -1,6 +1,7 @@
 # ADR-096 — Ephemeral Cloud compute with encrypted portable profile state
 
 ## Decision
+
 Managed Cloud stays ephemeral-only (ADR-080). Interactive sessions require an
 escrow-encrypted profile bundle, explicitly acknowledge profile-state save
 success/failure before machine retirement, and carry engine-neutral logical
@@ -9,6 +10,7 @@ storage) inside that encrypted bundle. Black-screen readiness is proven by a
 mapped window plus non-black painted-window sampling, not just process start.
 
 ## Consequences
+
 - Cloud changes survive machine destruction and can be restored on another OS
   even when raw Chromium cookies are OS-bound (DPAPI).
 - Close can take up to the Fly grace window; the UI shows saving/saved/failed

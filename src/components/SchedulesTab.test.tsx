@@ -30,7 +30,7 @@ const mock = vi.hoisted(() => {
       tasks: [] as TaskDefinition[],
       busyId: null as string | null,
       error: null as string | null,
-      run: vi.fn(),
+      run: vi.fn(async () => true),
       pauseSchedule: vi.fn(),
       resumeSchedule: vi.fn(),
       enableSchedule: vi.fn(),

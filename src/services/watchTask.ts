@@ -145,16 +145,7 @@ export async function createAlertOnlyWatchTask({
     );
   }
   const workflow = await saveWorkflow(
-    alertWorkflow(
-      name,
-      profileId,
-      alertTitle,
-      alertMessage,
-      csv,
-      remote,
-      channels,
-      stopOnFailure,
-    ),
+    alertWorkflow(name, profileId, alertTitle, alertMessage, csv, remote, channels, stopOnFailure),
   );
   const task = await useTaskStore.getState().createWorkflowTask({
     name,

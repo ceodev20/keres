@@ -6,12 +6,7 @@ export type TriggerKind = "app_event" | "webhook";
 export type TriggerProvider = "composio" | "custom";
 export type TriggerState = "draft" | "active" | "paused" | "error";
 export type TriggerEventStatus =
-  | "sample"
-  | "queued"
-  | "duplicate"
-  | "ignored"
-  | "skipped"
-  | "failed";
+  "sample" | "queued" | "duplicate" | "ignored" | "skipped" | "failed";
 
 export interface TriggerSampleField {
   path: string;
@@ -99,7 +94,10 @@ export interface PublicTrigger {
   updatedAtMs: number;
 }
 
-export function publicTrigger(trigger: TaskTrigger, hookUrl = ""): PublicTrigger & { hookUrl?: string } {
+export function publicTrigger(
+  trigger: TaskTrigger,
+  hookUrl = "",
+): PublicTrigger & { hookUrl?: string } {
   return {
     triggerId: trigger.triggerId,
     workspaceId: trigger.workspaceId,
@@ -161,10 +159,7 @@ function base64Decode(value: string): Uint8Array {
 
 async function secretKey(material: string): Promise<CryptoKey> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
-  return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ]);
+  return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 /** Encrypts a custom-hook signing secret with the deployment secret. */
@@ -270,20 +265,20 @@ export async function verifyCustomWebhook(
 }
 
 function keyPart(value: string): string {
-  return value
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 64) || "value";
+  return (
+    value
+      .trim()
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 64) || "value"
+  );
 }
 
 function labelFor(path: string): string {
   const last = path.split(".").pop() ?? path;
-  return last
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
+  return last.replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 const MAX_FIELDS = 120;

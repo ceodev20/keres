@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { DesktopPage } from "./pages/Desktop";
 import { DeveloperPage } from "./pages/DeveloperPage";
-import { CliPage, McpPage, PlaywrightPage, SdkPage } from "./pages/DevPages";
+import { McpPage } from "./pages/DevPages";
 import { SignInPage } from "./pages/SignIn";
 import { ClientAccessPage } from "./pages/ClientAccess";
 import { OperatorPage } from "./pages/Operator";
@@ -19,9 +19,9 @@ export default function App() {
       <Route path="/" element={<Navigate to="/mobile/home" replace />} />
       <Route path="/desktop" element={<DesktopPage />} />
       <Route path="/developer" element={<DeveloperPage />} />
-      <Route path="/developer/cli" element={<CliPage />} />
-      <Route path="/developer/sdk" element={<SdkPage />} />
-      <Route path="/developer/playwright" element={<PlaywrightPage />} />
+      <Route path="/developer/cli" element={<Navigate to="/developer/mcp" replace />} />
+      <Route path="/developer/sdk" element={<Navigate to="/developer/mcp" replace />} />
+      <Route path="/developer/playwright" element={<Navigate to="/developer/mcp" replace />} />
       <Route path="/developer/mcp" element={<McpPage />} />
       <Route path="/cli" element={<Navigate to="/developer/cli" replace />} />
       <Route path="/sdk" element={<Navigate to="/developer/sdk" replace />} />
@@ -37,7 +37,10 @@ export default function App() {
         <Route path="cloud" element={<MobileCloud />} />
         <Route path="work" element={<MobileWork />} />
         <Route path="schedules" element={<Navigate to="/mobile/work?tab=schedules" replace />} />
-        <Route path="schedules/:scheduleId" element={<Navigate to="/mobile/work?tab=schedules" replace />} />
+        <Route
+          path="schedules/:scheduleId"
+          element={<Navigate to="/mobile/work?tab=schedules" replace />}
+        />
         <Route path="alerts" element={<MobileAlerts />} />
         <Route path="settings" element={<MobileSettings />} />
         <Route path="session" element={<BrowserSession />} />

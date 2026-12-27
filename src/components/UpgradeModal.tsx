@@ -96,8 +96,8 @@ export function UpgradeModal() {
     >
       <div className="space-y-3" data-testid="upgrade-modal">
         <p className="text-sm text-text">
-          {feature} is part of Keres Plus and Pro. Everything else — browsing, automation, agents, tasks,
-          schedules — stays free forever.
+          {feature} is part of Keres Plus and Pro. Everything else — browsing, automation, agents,
+          tasks, schedules — stays free forever.
         </p>
         {needSignIn ? (
           <div

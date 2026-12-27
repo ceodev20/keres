@@ -7,7 +7,6 @@ import { entitlementForPlan, parsePlan } from "../src/entitlements.js";
 import { createApp } from "../src/index.js";
 import { createMemoryLinkStore } from "../src/store.js";
 
-
 function testApp(nowValue = 1_000_000) {
   const links = createMemoryLinkStore();
   const app = createApp({ links, now: () => nowValue });
@@ -419,4 +418,3 @@ describe("auth boundaries", () => {
     });
   });
 });
-

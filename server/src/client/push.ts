@@ -62,7 +62,11 @@ export async function notifyAllClientSeats(
   return { delivered, failed };
 }
 
-export async function revokeClientPush(env: Env, store: ClientAccessStore, seatId: string): Promise<void> {
+export async function revokeClientPush(
+  env: Env,
+  store: ClientAccessStore,
+  seatId: string,
+): Promise<void> {
   void env;
   await store.revokeClientPushForSeat(seatId, Date.now());
 }

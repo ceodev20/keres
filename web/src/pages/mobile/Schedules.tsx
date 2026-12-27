@@ -144,14 +144,22 @@ export function MobileSchedules({
       <>
         <div>
           <p className="kicker">Schedules</p>
-          <h1 className="mobile-title" style={{ marginTop: 5 }}>Cloud schedules</h1>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>
+            Cloud schedules
+          </h1>
           <p className="mobile-sub">Create and manage scheduled cloud work.</p>
         </div>
         <section className="mobile-section">
           <div className="mobile-card plan-locked-card">
             <h3>Cloud schedules are part of Plus and Pro</h3>
             <p>Upgrade to schedule tasks, receive alerts and manage cloud runs from this device.</p>
-            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+            <Link
+              className="btn primary sm"
+              to="/mobile/settings"
+              style={{ marginTop: 8, justifySelf: "start" }}
+            >
+              See plans
+            </Link>
           </div>
         </section>
       </>
@@ -261,12 +269,9 @@ export function MobileSchedules({
           </div>
         )}
       </section>
-
-
     </>
   );
 }
-
 
 function ScheduleCard({
   schedule,
@@ -302,19 +307,11 @@ function ScheduleCard({
         setMessage("Schedule paused.");
       } else if (next === "resume") {
         await api.scheduleAction(schedule.scheduleId, "resume");
-        const job = await api.runNow(
-          schedule.taskId,
-          schedule.taskName,
-          schedule.profileGroupId,
-        );
+        const job = await api.runNow(schedule.taskId, schedule.taskName, schedule.profileGroupId);
         onRunStarted?.(job);
         setMessage("Schedule started and the task is running.");
       } else if (next === "run") {
-        const job = await api.runNow(
-          schedule.taskId,
-          schedule.taskName,
-          schedule.profileGroupId,
-        );
+        const job = await api.runNow(schedule.taskId, schedule.taskName, schedule.profileGroupId);
         onRunStarted?.(job);
         setMessage("Run started.");
       } else {
@@ -393,11 +390,7 @@ function ScheduleCard({
                 : "Pause"}
         </button>
         <button className="btn ghost sm" disabled={busy} onClick={() => void run("run")}>
-          {action === "run" ? (
-            <Loader2 size={13} className="spin" />
-          ) : (
-            <Play size={13} />
-          )}{" "}
+          {action === "run" ? <Loader2 size={13} className="spin" /> : <Play size={13} />}{" "}
           {action === "run" ? "Starting..." : "Run now"}
         </button>
         <button className="btn ghost sm" disabled={busy} onClick={onEdit}>

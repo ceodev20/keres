@@ -45,7 +45,8 @@ export function WorkspaceSwitcher() {
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
           <p className="text-sm font-medium text-white">Switching workspace…</p>
           <p className="max-w-xs text-xs text-white/70">
-            Loading this workspace&apos;s profiles, schedules, files, and backups. Running browsers stay open.
+            Loading this workspace&apos;s profiles, schedules, files, and backups. Running browsers
+            stay open.
           </p>
         </div>
       ) : null}
@@ -78,7 +79,9 @@ export function WorkspaceSwitcher() {
                   });
                 }}
                 className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs ${
-                  option.id === current.id ? "bg-surface2 text-text" : "text-muted hover:bg-surface2"
+                  option.id === current.id
+                    ? "bg-surface2 text-text"
+                    : "text-muted hover:bg-surface2"
                 }`}
               >
                 <span className="truncate">{option.label}</span>

@@ -277,12 +277,12 @@ A step may bind its click target to the event item:
   "selector": "a.item[data-id=recorded]",
   "dynamic": {
     "containerSelector": "ul.feed",
-    "itemSelector": null,       // null/omitted = direct children
-    "keyAttribute": "href",     // or data-testid, data-id, text, ...
-    "value": "{{event_key}}",   // any run-variable template
-    "matchMode": "attribute",   // attribute | text | contains
-    "actionSelector": null      // optional descendant of the matched item to click
-  }
+    "itemSelector": null, // null/omitted = direct children
+    "keyAttribute": "href", // or data-testid, data-id, text, ...
+    "value": "{{event_key}}", // any run-variable template
+    "matchMode": "attribute", // attribute | text | contains
+    "actionSelector": null, // optional descendant of the matched item to click
+  },
 }
 ```
 

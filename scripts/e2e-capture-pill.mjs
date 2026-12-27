@@ -110,7 +110,11 @@ async function main() {
     );
     if (!shown) throw new Error("picked text was not shown in the in-page composer");
 
-    await page.locator("#keres-composer textarea").fill("Using ONLY the picked element, return its exact visible text. Do not read the whole page and do not summarize.");
+    await page
+      .locator("#keres-composer textarea")
+      .fill(
+        "Using ONLY the picked element, return its exact visible text. Do not read the whole page and do not summarize.",
+      );
     await page.locator("#keres-composer button", { hasText: "Generate" }).click();
     const compose = await page.evaluate(() =>
       JSON.stringify(

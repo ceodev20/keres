@@ -148,6 +148,7 @@ impl McpState {
                 None
             },
             default_preset: config.mcp.default_preset,
+            workflow_authoring: config.mcp.workflow_authoring,
             connections: self.core.connection_count(),
         }
     }
@@ -172,5 +173,6 @@ pub struct McpStatusDto {
     pub port: Option<u16>,
     pub url: Option<String>,
     pub default_preset: crate::config::McpAccessPreset,
+    pub workflow_authoring: bool,
     pub connections: usize,
 }

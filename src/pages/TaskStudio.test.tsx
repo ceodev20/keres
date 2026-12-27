@@ -361,9 +361,7 @@ describe("TaskStudio", () => {
         script: expect.objectContaining({ verifiedOutputHash: "proof_hash" }),
       }),
     );
-    expect(mocks.draft.setVarValues).toHaveBeenCalledWith(
-      expect.objectContaining({ items: "ok" }),
-    );
+    expect(mocks.draft.setVarValues).toHaveBeenCalledWith(expect.objectContaining({ items: "ok" }));
   });
 
   it("sends the picked element snapshot to Smart authoring", async () => {

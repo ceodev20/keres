@@ -58,12 +58,10 @@ describe("route selection", () => {
   });
 
   it("requires a BYOK key and reports missing managed configuration", () => {
-    expect(() =>
-      routeAttempts(ENV, { mode: "byok", messages: [] }),
-    ).toThrowError(LlmRouteError);
-    expect(() =>
-      routeAttempts({}, { mode: "managed", messages: [] }),
-    ).toThrowError(/No managed LLM provider/);
+    expect(() => routeAttempts(ENV, { mode: "byok", messages: [] })).toThrowError(LlmRouteError);
+    expect(() => routeAttempts({}, { mode: "managed", messages: [] })).toThrowError(
+      /No managed LLM provider/,
+    );
   });
 });
 
@@ -76,7 +74,10 @@ describe("chat completion failover", () => {
       (async (url: string | URL | Request) => {
         calls.push(String(url));
         if (calls.length === 1) return json(503, { error: { message: "down" } });
-        return json(200, { model: "fallback-model", usage: { prompt_tokens: 10, completion_tokens: 5 } });
+        return json(200, {
+          model: "fallback-model",
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
+        });
       }) as typeof fetch,
     );
     expect(calls).toHaveLength(2);
@@ -87,14 +88,10 @@ describe("chat completion failover", () => {
   it("does not retry an invalid request", async () => {
     let calls = 0;
     await expect(
-      chatCompletion(
-        ENV,
-        { mode: "managed", messages: [] },
-        (async () => {
-          calls += 1;
-          return json(400, { error: { message: "bad" } });
-        }) as typeof fetch,
-      ),
+      chatCompletion(ENV, { mode: "managed", messages: [] }, (async () => {
+        calls += 1;
+        return json(400, { error: { message: "bad" } });
+      }) as typeof fetch),
     ).rejects.toMatchObject({ code: "LLM_PROVIDER", status: 400 });
     expect(calls).toBe(1);
   });
@@ -161,11 +158,8 @@ describe("chat completion failover", () => {
 
   it("normalizes exhaustion without leaking keys", async () => {
     try {
-      await chatCompletion(
-        ENV,
-        { mode: "managed", messages: [] },
-        (async () => json(503, {})) as typeof fetch,
-      );
+      await chatCompletion(ENV, { mode: "managed", messages: [] }, (async () =>
+        json(503, {})) as typeof fetch);
       throw new Error("expected failure");
     } catch (error) {
       const route = error as LlmRouteError;

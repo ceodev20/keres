@@ -1,15 +1,18 @@
 ﻿# ADR-089: Always-On Watchers as a Separate Monthly Add-On
 
 ## Status
+
 Accepted
 
 ## Context
+
 Live watchers need a browser process that stays alive. Managed Cloud is
 ephemeral-only in production so idle machines do not burn credits. Forcing
 watchers into the main Pro plan would raise the price for every user and hide
 a continuous infrastructure cost. Users may also want to supply their own VPS.
 
 ## Decision
+
 - Managed Always-On is an optional monthly add-on (`addon_always_on`), one
   workspace runner shared by that workspace's watcher tasks.
 - BYO Always-On is included with Pro because the user pays the VPS provider.
@@ -23,6 +26,7 @@ a continuous infrastructure cost. Users may also want to supply their own VPS.
   own server.
 
 ## Consequences
+
 - Pro users have two choices: buy the managed runner or connect their server.
 - Always-On state must be explicit in entitlements, machine metadata, and the
   control-plane API.

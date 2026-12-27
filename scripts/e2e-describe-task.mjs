@@ -74,7 +74,9 @@ async function main() {
     });
 
     await page.getByTestId("task-studio-ask").waitFor({ state: "visible", timeout: 90_000 });
-    await page.getByTestId("task-studio-prompt").fill("Download the latest invoice and summarise it");
+    await page
+      .getByTestId("task-studio-prompt")
+      .fill("Download the latest invoice and summarise it");
     await page.getByTestId("task-studio-ask").click();
     const prompt = page.getByTestId("describe-prompt");
     await prompt.waitFor({ state: "visible" });

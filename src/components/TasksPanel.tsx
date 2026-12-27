@@ -470,7 +470,9 @@ function TaskRow({
                   <IconAction
                     label="App events & webhooks"
                     onClick={() =>
-                      navigate(`/settings?section=developer&webhookTask=${encodeURIComponent(task.id)}`)
+                      navigate(
+                        `/settings?section=developer&webhookTask=${encodeURIComponent(task.id)}`,
+                      )
                     }
                     disabled={busy}
                     testId={`task-trigger-${task.id}`}
@@ -609,13 +611,7 @@ function TaskRow({
   );
 }
 
-function AttemptFailureInbox({
-  task,
-  attempt,
-}: {
-  task: TaskDefinition;
-  attempt: AttemptRecord;
-}) {
+function AttemptFailureInbox({ task, attempt }: { task: TaskDefinition; attempt: AttemptRecord }) {
   const [artifact, setArtifact] = useState<AttemptFailureArtifact | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -626,9 +622,7 @@ function AttemptFailureInbox({
     try {
       setArtifact(await getAttemptFailureArtifact(task.id, attempt.attemptId));
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "No failure screenshot was captured.",
-      );
+      setError(cause instanceof Error ? cause.message : "No failure screenshot was captured.");
     } finally {
       setLoading(false);
     }
@@ -654,7 +648,9 @@ function AttemptFailureInbox({
             setError("");
             void openAttemptFailurePage(task.id, attempt.attemptId)
               .catch((cause) => {
-                setError(cause instanceof Error ? cause.message : "Could not open the failure page.");
+                setError(
+                  cause instanceof Error ? cause.message : "Could not open the failure page.",
+                );
               })
               .finally(() => setLoading(false));
           }}

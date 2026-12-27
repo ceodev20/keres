@@ -33,13 +33,7 @@ function when(ms: number): string {
   return ms > 0 ? new Date(ms).toLocaleString() : "not yet";
 }
 
-export function CloudSyncCard({
-  profileId,
-  running,
-}: {
-  profileId: string;
-  running: boolean;
-}) {
+export function CloudSyncCard({ profileId, running }: { profileId: string; running: boolean }) {
   const [status, setStatus] = useState<CloudProfileSyncStatus | null>(null);
   const [busy, setBusy] = useState<"refresh" | "save" | null>(null);
   const [notice, setNotice] = useState("");
@@ -115,9 +109,7 @@ export function CloudSyncCard({
           <Badge tone={tone(state)}>{LABELS[state]}</Badge>
           {status?.pending ? <Badge tone="warning">Upload pending</Badge> : null}
         </div>
-        <p className="text-xs text-muted">
-          {status?.message ?? "Checking cloud state..."}
-        </p>
+        <p className="text-xs text-muted">{status?.message ?? "Checking cloud state..."}</p>
         {status ? (
           <dl className="grid gap-1 text-xs text-faint sm:grid-cols-2">
             <div>Cloud saved: {when(status.createdAtMs)}</div>
@@ -125,12 +117,7 @@ export function CloudSyncCard({
           </dl>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={blocked}
-            onClick={() => void refresh()}
-          >
+          <Button variant="secondary" size="sm" disabled={blocked} onClick={() => void refresh()}>
             <CloudDownload size={13} aria-hidden="true" />
             {busy === "refresh" ? "Applying..." : "Use cloud state"}
           </Button>

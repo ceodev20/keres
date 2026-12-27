@@ -99,10 +99,14 @@ export class TriggerService {
       (trigger) => trigger.provider === "custom" && trigger.kind === "webhook",
     );
     return {
-      activeTriggers: triggers.filter((trigger) => trigger.enabled && trigger.state === "active").length,
+      activeTriggers: triggers.filter((trigger) => trigger.enabled && trigger.state === "active")
+        .length,
       customWebhooks: triggers.length,
       totalTriggers: triggers.length,
-      lastEventAtMs: triggers.reduce((latest, trigger) => Math.max(latest, trigger.lastEventAtMs), 0),
+      lastEventAtMs: triggers.reduce(
+        (latest, trigger) => Math.max(latest, trigger.lastEventAtMs),
+        0,
+      ),
       lastError: triggers.find((trigger) => trigger.lastError)?.lastError ?? "",
     };
   }
@@ -194,7 +198,8 @@ export class TriggerService {
     }
     const now = this.now();
     let next = { ...trigger, updatedAtMs: now };
-    if (typeof patch.name === "string" && patch.name.trim()) next.name = patch.name.trim().slice(0, 120);
+    if (typeof patch.name === "string" && patch.name.trim())
+      next.name = patch.name.trim().slice(0, 120);
     if (patch.overlapPolicy === "queue" || patch.overlapPolicy === "skip") {
       next.overlapPolicy = patch.overlapPolicy;
     }
@@ -319,6 +324,19 @@ export class TriggerService {
       createdAtMs: now,
     };
 
+    // Every valid delivery teaches the builder its field shape. Draft setup
+    // requires this to succeed; for live events it is best-effort so a sample
+    // write cannot block a queued run.
+    if (fields.length > 0) {
+      const sampleWrite = this.store
+        .updateSample(trigger.triggerId, fields, boundedJson(input.payload), now)
+        .catch(() => undefined);
+      if (trigger.state === "draft") await sampleWrite;
+      else void sampleWrite;
+    } else if (trigger.state === "draft") {
+      await this.store.updateSample(trigger.triggerId, fields, boundedJson(input.payload), now);
+    }
+
     if (trigger.state === "draft") {
       const inserted = await this.store.recordEvent({
         ...event,
@@ -327,8 +345,11 @@ export class TriggerService {
         summary: "Sample captured while the webhook is in setup.",
       });
       if (!inserted) return { ok: true, status: "duplicate" };
-      await this.store.updateSample(trigger.triggerId, fields, boundedJson(input.payload), now);
-      await this.store.updateStatus(trigger.triggerId, { lastError: "", updatedAtMs: now });
+      await this.store.updateStatus(trigger.triggerId, {
+        lastError: "",
+        lastEventAtMs: now,
+        updatedAtMs: now,
+      });
       return { ok: true, status: "sample" };
     }
 
@@ -414,12 +435,6 @@ export class TriggerService {
           lastError: "",
           updatedAtMs: now,
         });
-        await this.store.updateSample(
-          trigger.triggerId,
-          fields,
-          boundedJson(input.payload),
-          trigger.sampleAtMs || now,
-        );
         return { ok: true, status: "queued", jobId: queued.job.jobId };
       }
       event = {

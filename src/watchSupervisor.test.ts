@@ -19,7 +19,15 @@ interface WatchHandle {
   pause(): void;
   resume(): void;
   test(id: string): boolean;
-  snapshot(): Record<string, { items: Array<{ key: string; text: string; href: string; fields: Record<string, string> }>; text: string; visible: boolean; found: boolean }>;
+  snapshot(): Record<
+    string,
+    {
+      items: Array<{ key: string; text: string; href: string; fields: Record<string, string> }>;
+      text: string;
+      visible: boolean;
+      found: boolean;
+    }
+  >;
   shutdown(): void;
 }
 
@@ -169,10 +177,20 @@ describe("watch supervisor", () => {
     const host = document.createElement("div");
     host.id = "shadow-host";
     const root = host.attachShadow({ mode: "open" });
-    root.innerHTML = "<div id=\"list\"></div>";
+    root.innerHTML = '<div id="list"></div>';
     document.body.appendChild(host);
     const watch = loadSupervisor();
-    watch.install({ rules: [{ id: "w5", selector: "#shadow-host >>> #list", event: "child_added", cooldownMs: 100, itemKeyAttribute: "href" }] });
+    watch.install({
+      rules: [
+        {
+          id: "w5",
+          selector: "#shadow-host >>> #list",
+          event: "child_added",
+          cooldownMs: 100,
+          itemKeyAttribute: "href",
+        },
+      ],
+    });
     const item = document.createElement("a");
     item.href = "https://example.com/shadow";
     item.textContent = "Shadow";
@@ -188,9 +206,20 @@ describe("watch supervisor", () => {
     frame.id = "frame";
     document.body.appendChild(frame);
     const doc = frame.contentDocument!;
-    doc.body.innerHTML = "<div id=\"list\"></div>";
+    doc.body.innerHTML = '<div id="list"></div>';
     const watch = loadSupervisor();
-    watch.install({ rules: [{ id: "w6", selector: "#list", frameSelector: "#frame", event: "child_added", cooldownMs: 100, itemKeyAttribute: "href" }] });
+    watch.install({
+      rules: [
+        {
+          id: "w6",
+          selector: "#list",
+          frameSelector: "#frame",
+          event: "child_added",
+          cooldownMs: 100,
+          itemKeyAttribute: "href",
+        },
+      ],
+    });
     const item = doc.createElement("a");
     item.href = "https://example.com/frame";
     item.textContent = "Frame";
@@ -223,7 +252,8 @@ describe("watch supervisor", () => {
     expect(snapshot.w8.items[0].fields.link).toContain("/one");
   });
   it("detects direct anchor additions like Nairaland featured topics", async () => {
-    document.body.innerHTML = '<table><tr><td class="featured"><a href="/one">First</a><a href="/two">Second</a></td></tr></table>';
+    document.body.innerHTML =
+      '<table><tr><td class="featured"><a href="/one">First</a><a href="/two">Second</a></td></tr></table>';
     const watch = loadSupervisor();
     watch.install({
       rules: [
@@ -317,17 +347,19 @@ describe("watch supervisor", () => {
     document.body.innerHTML =
       '<ul id="news"><li><a href="/one">One</a></li><li><a href="/two">Two</a></li><li><a href="/three">Three</a></li></ul>';
     new Function(watchPickerScript())();
-    document.querySelector("a")!.dispatchEvent(
-      new MouseEvent("click", { bubbles: true, cancelable: true }),
-    );
-    const result = (window as unknown as {
-      __keresWatchPickResult?: {
-        selector: string;
-        itemSelector?: string | null;
-        itemCount?: number;
-        sampleKey?: string;
-      };
-    }).__keresWatchPickResult;
+    document
+      .querySelector("a")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const result = (
+      window as unknown as {
+        __keresWatchPickResult?: {
+          selector: string;
+          itemSelector?: string | null;
+          itemCount?: number;
+          sampleKey?: string;
+        };
+      }
+    ).__keresWatchPickResult;
     expect(result?.selector).toBe("#news");
     expect(result?.itemSelector).toBe(":scope > li");
     expect(result?.itemCount).toBe(3);
@@ -337,16 +369,18 @@ describe("watch supervisor", () => {
   it("picking a single changing element uses text-change intent", () => {
     document.body.innerHTML = '<div id="status">Ready</div>';
     new Function(watchPickerScript())();
-    document.getElementById("status")!.dispatchEvent(
-      new MouseEvent("click", { bubbles: true, cancelable: true }),
-    );
-    const result = (window as unknown as {
-      __keresWatchPickResult?: {
-        selector: string;
-        itemSelector?: string | null;
-        itemCount?: number;
-      };
-    }).__keresWatchPickResult;
+    document
+      .getElementById("status")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const result = (
+      window as unknown as {
+        __keresWatchPickResult?: {
+          selector: string;
+          itemSelector?: string | null;
+          itemCount?: number;
+        };
+      }
+    ).__keresWatchPickResult;
     expect(result?.selector).toBe("#status");
     expect(result?.itemSelector ?? null).toBeNull();
     expect(result?.itemCount).toBe(0);

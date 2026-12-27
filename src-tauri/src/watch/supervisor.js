@@ -11,7 +11,7 @@
     installedAt: Date.now(),
     lastError: "",
     sweep: null,
-    scrollBound: false
+    scrollBound: false,
   };
 
   function hashText(str) {
@@ -76,9 +76,13 @@
     var out = [];
     var walk = function (node) {
       if (!node) return;
-      try { out = out.concat(Array.from(node.querySelectorAll(selector))); } catch (_) {}
+      try {
+        out = out.concat(Array.from(node.querySelectorAll(selector)));
+      } catch (_) {}
       var hosts = [];
-      try { hosts = Array.from(node.querySelectorAll("*")); } catch (_) {}
+      try {
+        hosts = Array.from(node.querySelectorAll("*"));
+      } catch (_) {}
       for (var i = 0; i < hosts.length; i++) {
         if (hosts[i].shadowRoot) walk(hosts[i].shadowRoot);
       }
@@ -90,7 +94,11 @@
   function itemsFor(rule, container) {
     if (!container) return [];
     if (rule.itemSelector) return deepAll(container, rule.itemSelector);
-    try { return Array.from(container.children || []); } catch (_) { return []; }
+    try {
+      return Array.from(container.children || []);
+    } catch (_) {
+      return [];
+    }
   }
 
   function queryFor(rule, selector) {
@@ -145,7 +153,7 @@
   function hrefFor(el) {
     if (!el || el.nodeType !== 1) return "";
     try {
-      var link = el.tagName === "A" ? el : (el.querySelector ? el.querySelector("a[href]") : null);
+      var link = el.tagName === "A" ? el : el.querySelector ? el.querySelector("a[href]") : null;
       if (!link) return "";
       return String(link.href || link.getAttribute("href") || "");
     } catch (_) {
@@ -178,7 +186,9 @@
     if (!item || !field || !field.selector) return "";
     var nodes = resolveAll(item, String(field.selector));
     if (!nodes.length && item.querySelector) {
-      try { nodes = Array.from(item.querySelectorAll(String(field.selector))); } catch (_) {}
+      try {
+        nodes = Array.from(item.querySelectorAll(String(field.selector)));
+      } catch (_) {}
     }
     var el = nodes[0];
     if (!el) return "";
@@ -186,7 +196,7 @@
     try {
       if (attr === "text") return textOf(el).slice(0, 2000);
       if (attr === "href") {
-        var link = el.tagName === "A" ? el : (el.querySelector ? el.querySelector("a[href]") : null);
+        var link = el.tagName === "A" ? el : el.querySelector ? el.querySelector("a[href]") : null;
         return String((link && (link.href || link.getAttribute("href"))) || "").slice(0, 2000);
       }
       if (attr === "value") return String(el.value || "").slice(0, 2000);
@@ -205,7 +215,7 @@
     try {
       if (attr === "text") return textOf(el).slice(0, 2000);
       if (attr === "href") {
-        var link = el.tagName === "A" ? el : (el.querySelector ? el.querySelector("a[href]") : null);
+        var link = el.tagName === "A" ? el : el.querySelector ? el.querySelector("a[href]") : null;
         return String((link && (link.href || link.getAttribute("href"))) || "").slice(0, 2000);
       }
       if (attr === "value") return String(el.value || "").slice(0, 2000);
@@ -247,7 +257,7 @@
       title: String(document.title || "").slice(0, 200),
       tsMs: now,
       fields: fieldData.item,
-      pageFields: fieldData.page
+      pageFields: fieldData.page,
     });
     if (state.queue.length > MAX_QUEUE) {
       state.queue.splice(0, state.queue.length - MAX_QUEUE);
@@ -288,17 +298,29 @@
       var root = doc && doc.documentElement;
       if (!root) return false;
       rule.observer = new MutationObserver(function () {
-        debounce(rule, function () {
-          var target = queryFor(rule, rule.selector);
-          var nowVisible = isVisible(target);
-          if (nowVisible === rule.lastVisible) return;
-          rule.lastVisible = nowVisible;
-          if (rule.event === "element_appeared" && nowVisible) {
-            emit(rule, rule.event, keyFor(target, rule.itemKeyAttribute), textOf(target), "", hrefFor(target), target);
-          } else if (rule.event === "element_hidden" && !nowVisible) {
-            emit(rule, rule.event, rule.selector, textOf(target), "", hrefFor(target), target);
-          }
-        }, 250);
+        debounce(
+          rule,
+          function () {
+            var target = queryFor(rule, rule.selector);
+            var nowVisible = isVisible(target);
+            if (nowVisible === rule.lastVisible) return;
+            rule.lastVisible = nowVisible;
+            if (rule.event === "element_appeared" && nowVisible) {
+              emit(
+                rule,
+                rule.event,
+                keyFor(target, rule.itemKeyAttribute),
+                textOf(target),
+                "",
+                hrefFor(target),
+                target,
+              );
+            } else if (rule.event === "element_hidden" && !nowVisible) {
+              emit(rule, rule.event, rule.selector, textOf(target), "", hrefFor(target), target);
+            }
+          },
+          250,
+        );
       });
       rule.observer.observe(root, { childList: true, subtree: true });
       return true;
@@ -415,14 +437,18 @@
       var attr = rule.attribute || "class";
       rule.lastAttribute = el.getAttribute(attr) || "";
       rule.observer = new MutationObserver(function () {
-        debounce(rule, function () {
-          var current = queryFor(rule, rule.selector);
-          if (!current) return;
-          var value = current.getAttribute(attr) || "";
-          if (value === rule.lastAttribute) return;
-          rule.lastAttribute = value;
-          emit(rule, rule.event, value, textOf(current), value, hrefFor(current));
-        }, 150);
+        debounce(
+          rule,
+          function () {
+            var current = queryFor(rule, rule.selector);
+            if (!current) return;
+            var value = current.getAttribute(attr) || "";
+            if (value === rule.lastAttribute) return;
+            rule.lastAttribute = value;
+            emit(rule, rule.event, value, textOf(current), value, hrefFor(current));
+          },
+          150,
+        );
       });
       rule.observer.observe(el, { attributes: true, attributeFilter: [attr] });
       return true;
@@ -430,22 +456,33 @@
 
     rule.lastHash = hashText(textOf(el));
     rule.observer = new MutationObserver(function () {
-      debounce(rule, function () {
-        var current = queryFor(rule, rule.selector);
-        if (!current) return;
-        var text = textOf(current);
-        var nextHash = hashText(text);
-        if (nextHash === rule.lastHash) return;
-        rule.lastHash = nextHash;
-        var matched = filterMatch(rule, text);
-        if (matched === null) return;
-        emit(rule, rule.event, keyFor(current, rule.itemKeyAttribute) || nextHash, text, matched, hrefFor(current));
-      }, 400);
+      debounce(
+        rule,
+        function () {
+          var current = queryFor(rule, rule.selector);
+          if (!current) return;
+          var text = textOf(current);
+          var nextHash = hashText(text);
+          if (nextHash === rule.lastHash) return;
+          rule.lastHash = nextHash;
+          var matched = filterMatch(rule, text);
+          if (matched === null) return;
+          emit(
+            rule,
+            rule.event,
+            keyFor(current, rule.itemKeyAttribute) || nextHash,
+            text,
+            matched,
+            hrefFor(current),
+          );
+        },
+        400,
+      );
     });
     rule.observer.observe(el, {
       childList: true,
       subtree: true,
-      characterData: true
+      characterData: true,
     });
     return true;
   }
@@ -528,13 +565,17 @@
       shutdown();
       if (!state.scrollBound) {
         state.scrollBound = true;
-        document.addEventListener("scroll", function () {
-          for (var sid in state.rules) {
-            if (!Object.prototype.hasOwnProperty.call(state.rules, sid)) continue;
-            var sr = state.rules[sid];
-            if (sr.ignoreScrollMs > 0) sr.scrollUntil = Date.now() + sr.ignoreScrollMs;
-          }
-        }, true);
+        document.addEventListener(
+          "scroll",
+          function () {
+            for (var sid in state.rules) {
+              if (!Object.prototype.hasOwnProperty.call(state.rules, sid)) continue;
+              var sr = state.rules[sid];
+              if (sr.ignoreScrollMs > 0) sr.scrollUntil = Date.now() + sr.ignoreScrollMs;
+            }
+          },
+          true,
+        );
       }
       state.paused = false;
       state.installedAt = Date.now();
@@ -589,7 +630,7 @@
               key: keyFor(nodes[i], rule.itemKeyAttribute),
               text: textOf(nodes[i]).slice(0, 2000),
               href: hrefFor(nodes[i]).slice(0, 2000),
-              fields: fieldsFor(rule, nodes[i]).item
+              fields: fieldsFor(rule, nodes[i]).item,
             });
           }
         } catch (_) {}
@@ -598,7 +639,7 @@
           pageFields: fieldsFor(rule, null).page,
           text: el ? textOf(el).slice(0, 2000) : "",
           visible: isVisible(el),
-          found: !!el
+          found: !!el,
         };
       }
       return out;
@@ -638,7 +679,6 @@
         window.__keresWatch = null;
       }
       return true;
-    }
+    },
   };
 })();
-

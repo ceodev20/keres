@@ -6,10 +6,7 @@ import { Brand } from "./Brand";
 const links = [
   { to: "/desktop", label: "Desktop" },
   { to: "/developer", label: "Developers" },
-  { to: "/developer/cli", label: "CLI" },
-  { to: "/developer/sdk", label: "SDK" },
-  { to: "/developer/playwright", label: "Playwright" },
-  { to: "/developer/mcp", label: "Agents" },
+  { to: "/developer/mcp", label: "MCP" },
 ];
 
 export function SiteLayout({ children }: { children: React.ReactNode }) {
@@ -65,10 +62,9 @@ export function SiteLayout({ children }: { children: React.ReactNode }) {
           <div className="footer-links">
             <a href="https://keresruntime.com/desktop">Desktop</a>
             <a href="https://app.keresruntime.com/">Mobile</a>
-            <a href="https://keresruntime.com/developer/cli">CLI</a>
-            <a href="https://keresruntime.com/developer/sdk">SDK</a>
-            <a href="https://keresruntime.com/developer/playwright">Playwright</a>
-            <a href="https://keresruntime.com/developer/mcp">Agents</a>
+            <a href="https://keresruntime.com/developer/mcp">MCP</a>
+            <a href="https://docs.keresruntime.com">Docs</a>
+            <a href="mailto:hello@keresruntime.com">Contact</a>
             <a href="https://github.com/tunagy/keres-releases/releases" rel="noreferrer">
               Releases
             </a>

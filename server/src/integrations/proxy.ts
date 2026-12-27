@@ -140,10 +140,7 @@ function authConfigEnvironment(env: Env): string {
   return env.KERES_ENVIRONMENT === "staging" ? "staging" : "production";
 }
 
-async function cachedAuthConfig(
-  env: Env,
-  toolkit: string,
-): Promise<CachedAuthConfig | null> {
+async function cachedAuthConfig(env: Env, toolkit: string): Promise<CachedAuthConfig | null> {
   const db = supabaseAuth(env);
   if (!db) return null;
   const res = await fetch(
@@ -157,17 +154,13 @@ async function cachedAuthConfig(
   return rows[0] ?? null;
 }
 
-async function rememberAuthConfig(
-  env: Env,
-  toolkit: string,
-  payload: unknown,
-): Promise<void> {
+async function rememberAuthConfig(env: Env, toolkit: string, payload: unknown): Promise<void> {
   const db = supabaseAuth(env);
   if (!db) return;
   const root = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-  const config = (root.auth_config && typeof root.auth_config === "object"
-    ? root.auth_config
-    : {}) as Record<string, unknown>;
+  const config = (
+    root.auth_config && typeof root.auth_config === "object" ? root.auth_config : {}
+  ) as Record<string, unknown>;
   const id = typeof config.id === "string" ? config.id : "";
   if (!id) return;
   const authScheme =
@@ -177,8 +170,7 @@ async function rememberAuthConfig(
         ? config.authScheme
         : "";
   const name = typeof config.name === "string" ? config.name : "";
-  const managed =
-    config.is_composio_managed === true || config.isComposioManaged === true;
+  const managed = config.is_composio_managed === true || config.isComposioManaged === true;
   const now = new Date().toISOString();
   await fetch(
     `${db.url}/rest/v1/keres_connector_auth_configs?on_conflict=environment,toolkit,auth_scheme`,
@@ -387,7 +379,3 @@ async function ownsAccount(
     return String(record.id ?? "") === accountId;
   });
 }
-
-
-
-

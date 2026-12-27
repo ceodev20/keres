@@ -101,7 +101,11 @@ vi.mock("../stores/taskStore", () => {
 });
 
 function renderPanel() {
-  return render(<MemoryRouter><TasksPanel agents={[mock.agent]} /></MemoryRouter>);
+  return render(
+    <MemoryRouter>
+      <TasksPanel agents={[mock.agent]} />
+    </MemoryRouter>,
+  );
 }
 
 describe("TasksPanel", () => {
@@ -172,9 +176,17 @@ describe("TasksPanel", () => {
         ],
       }),
     ];
-    render(<MemoryRouter><TasksPanel agents={[mock.agent]} scope="all" /></MemoryRouter>);
-    expect(within(screen.getByTestId("task-row-task_watch")).getByTestId("task-watch-task_watch")).toBeInTheDocument();
-    expect(within(screen.getByTestId("task-row-task_plain")).queryByTestId("task-watch-task_plain")).toBeNull();
+    render(
+      <MemoryRouter>
+        <TasksPanel agents={[mock.agent]} scope="all" />
+      </MemoryRouter>,
+    );
+    expect(
+      within(screen.getByTestId("task-row-task_watch")).getByTestId("task-watch-task_watch"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("task-row-task_plain")).queryByTestId("task-watch-task_plain"),
+    ).toBeNull();
   });
 
   it("filters by agent when filterAgentId is set", () => {
@@ -182,7 +194,11 @@ describe("TasksPanel", () => {
       mock.task({ id: "t1", agentId: "agent_1" }),
       mock.task({ id: "t2", agentId: "agent_2" }),
     ];
-    render(<MemoryRouter><TasksPanel agents={[mock.agent]} filterAgentId="agent_1" /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <TasksPanel agents={[mock.agent]} filterAgentId="agent_1" />
+      </MemoryRouter>,
+    );
     expect(screen.getByTestId("task-row-t1")).toBeInTheDocument();
     expect(screen.queryByTestId("task-row-t2")).toBeNull();
   });

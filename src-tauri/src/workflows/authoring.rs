@@ -2254,6 +2254,7 @@ pub fn generate_plan(
         warnings: Vec::new(),
         created_at_ms: 0,
         updated_at_ms: 0,
+        authority: None,
     };
     progress("Validating the plan...".to_string());
     let mut repair_warnings = Vec::new();
@@ -2763,6 +2764,7 @@ mod tests {
             warnings: Vec::new(),
             created_at_ms: 1,
             updated_at_ms: 1,
+            authority: None,
         };
         let mut warnings = Vec::new();
         let error = validate_plan_producers(&mut workflow, &mut warnings).unwrap_err();
@@ -2799,6 +2801,7 @@ mod tests {
             warnings: Vec::new(),
             created_at_ms: 1,
             updated_at_ms: 1,
+            authority: None,
         };
         let issues = collect_plan_issues(&workflow);
         assert_eq!(issues.len(), 1);
@@ -2853,6 +2856,7 @@ mod tests {
             warnings: Vec::new(),
             created_at_ms: 1,
             updated_at_ms: 1,
+            authority: None,
         };
         assert_eq!(collect_plan_issues(&workflow).len(), 1);
         let mut replacement = step_map(2, HumanStepKind::Ai);

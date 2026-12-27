@@ -2783,6 +2783,14 @@ impl RunContext {
         let expected = arguments.get("expected").and_then(|value| value.as_str());
         let files_root =
             crate::agent::workspace::workspace_root(self.store.agents_dir(), &self.definition.id);
+        let tools_dir = files_root
+            .parent()
+            .map(|parent| parent.join("tools"))
+            .unwrap_or_else(|| std::env::temp_dir().join("keres-tools"));
+        let media = Arc::new(crate::media::MediaRuntime::new(
+            tools_dir,
+            std::env::temp_dir(),
+        ));
         let browser = crate::human::script::BrowserContext::new(
             Arc::clone(&self.automation),
             session_id.clone(),
@@ -2791,7 +2799,8 @@ impl RunContext {
         let ctx = Arc::new(
             crate::human::script::ScriptCtx::new(files_root, 0)
                 .with_browser(browser)
-                .with_browser_effects(),
+                .with_browser_effects()
+                .with_media(media),
         );
         let output = crate::human::script::verify_script(source, &vars, ctx, expected)
             .map_err(|error| error)?;

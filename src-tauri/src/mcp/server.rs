@@ -316,9 +316,14 @@ impl ServerCore {
             return respond_error(request.id.as_ref(), error);
         }
         let max_tier = preset::max_tool_tier(self.preset());
+        let authoring_enabled = self.backend.workflow_authoring_enabled();
         let tools: Vec<Value> = tool_definitions()
             .into_iter()
             .filter(|definition| definition.tier <= max_tier)
+            .filter(|definition| {
+                authoring_enabled
+                    || !crate::mcp::tools::tool_requires_workflow_authoring(definition.name)
+            })
             .map(|definition| {
                 serde_json::json!({
                     "name": definition.name,
@@ -381,6 +386,22 @@ impl ServerCore {
             );
         }
 
+        if crate::mcp::tools::tool_requires_workflow_authoring(definition.name)
+            && !self.backend.workflow_authoring_enabled()
+        {
+            let error = KeresError::mcp_permission_denied(definition.name);
+            return respond_error(
+                request.id.as_ref(),
+                JsonRpcError {
+                    code: error_codes::PERMISSION_DENIED,
+                    message:
+                        "workflow authoring is disabled: enable it in Keres Settings -> AI access"
+                            .to_string(),
+                    data: Some(serde_json::to_value(error.to_dto()).unwrap_or_default()),
+                },
+            );
+        }
+
         // Guard against runaway agents: bounded concurrent tool executions.
         if self.inflight.load(Ordering::SeqCst) >= MAX_CONCURRENT_TOOL_CALLS {
             return respond_error(
@@ -408,9 +429,18 @@ impl ServerCore {
             .expect("actions lock poisoned")
             .insert((key.to_string(), request_id.clone()), action_id);
 
+        let client_label = self
+            .connections
+            .lock()
+            .expect("connections lock poisoned")
+            .get(key)
+            .and_then(|connection| connection.client_info.as_ref())
+            .map(|info| info.name.clone())
+            .unwrap_or_default();
         let context = ToolContext {
             backend: self.backend.as_ref(),
             connection_id: key,
+            client_label: &client_label,
             preset,
             action_slot: action_slot.as_ref(),
         };

@@ -357,10 +357,13 @@ describe("LLM streaming and workspace budgets", () => {
 
   it("gives a Free account 2,000 AI credits, install-bound", async () => {
     let providerCalls = 0;
-    const h = harness((async () => {
-      providerCalls += 1;
-      return okResponse();
-    }) as typeof fetch, "free");
+    const h = harness(
+      (async () => {
+        providerCalls += 1;
+        return okResponse();
+      }) as typeof fetch,
+      "free",
+    );
     const ids = await seed(h);
     const body = (installId?: string) =>
       JSON.stringify({
@@ -393,7 +396,7 @@ describe("LLM streaming and workspace budgets", () => {
     const free = lots.find((lot) => lot.sourceKind === "free_ai");
     expect(free?.creditsTotal).toBe(2_000);
     expect(free?.restrictedTo).toBe("ai");
-    expect((free?.creditsRemaining ?? 0)).toBeLessThan(2_000);
+    expect(free?.creditsRemaining ?? 0).toBeLessThan(2_000);
 
     const created = await h.call(
       new Request("https://backend/v1/orgs", {

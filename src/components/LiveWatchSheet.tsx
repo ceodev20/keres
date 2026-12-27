@@ -427,7 +427,10 @@ export function LiveWatchSheet({
           <div className="space-y-2 rounded-xl border border-line bg-surface2/40 p-3">
             <p className="text-xs font-medium text-text">Watched areas</p>
             {(task.watches ?? []).map((watch, index) => (
-              <div key={watch.watcherId} className="flex items-center justify-between gap-2 text-xs">
+              <div
+                key={watch.watcherId}
+                className="flex items-center justify-between gap-2 text-xs"
+              >
                 <span className="truncate text-muted">
                   Area {index + 1} · {EVENT_SHORT[watch.event]}
                 </span>
@@ -448,7 +451,9 @@ export function LiveWatchSheet({
         ) : null}
 
         {adding ? (
-          <p className="text-xs text-brand-600">Adding a new watched area. Pick its changing element below.</p>
+          <p className="text-xs text-brand-600">
+            Adding a new watched area. Pick its changing element below.
+          </p>
         ) : null}
 
         <Field label="Browser" htmlFor="watch-profile">
@@ -509,8 +514,7 @@ export function LiveWatchSheet({
             </div>
           </div>
           <p className="mt-2 text-xs text-text">
-            {areaLabel ||
-              (draft?.target.selector ? "Area selected" : "No area picked yet")}
+            {areaLabel || (draft?.target.selector ? "Area selected" : "No area picked yet")}
           </p>
         </div>
 
@@ -562,9 +566,7 @@ export function LiveWatchSheet({
               <Select
                 id="watch-open-mode"
                 value={draft?.openMode ?? "same_tab"}
-                onChange={(event) =>
-                  updateDraft({ openMode: event.target.value as WatchOpenMode })
-                }
+                onChange={(event) => updateDraft({ openMode: event.target.value as WatchOpenMode })}
               >
                 <option value="same_tab">Stay on this page</option>
                 <option value="new_tab">Open it in a new tab</option>
@@ -575,7 +577,9 @@ export function LiveWatchSheet({
             <div className="rounded-lg border border-line bg-surface2/50 px-3 py-2">
               <p className="text-xs font-medium text-text">What counts as an item?</p>
               <p className="mt-0.5 text-[11px] text-muted">
-                {draft?.itemSelector ? "Items detected inside this area" : "Direct items in this area"}
+                {draft?.itemSelector
+                  ? "Items detected inside this area"
+                  : "Direct items in this area"}
               </p>
             </div>
 
@@ -710,7 +714,3 @@ export function LiveWatchSheet({
     </Modal>
   );
 }
-
-
-
-

@@ -288,6 +288,9 @@ pub struct TaskDefinition {
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     pub schema_version: u32,
+    /// Additive capability envelope (ADR-100). Absent = local user authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority: Option<crate::workflows::authority::WorkflowAuthority>,
 }
 
 /// Maximum composed prompt size — mirrors the agent runtime's own guard so
@@ -669,6 +672,7 @@ mod tests {
             created_at_ms: 1_000,
             updated_at_ms: 1_000,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         }
     }
 

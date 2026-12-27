@@ -60,10 +60,7 @@ export function ReplayProgressLog({ runId }: { runId: string | null }) {
       {visible.log.length === 0 ? (
         <p className="mt-1 text-xs text-muted">Starting…</p>
       ) : (
-        <ul
-          ref={listRef}
-          className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted"
-        >
+        <ul ref={listRef} className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted">
           {visible.log.map((line, i) => (
             <li
               // Lines are append-only backend messages; the index+prefix key

@@ -5,7 +5,11 @@ import { PlugZap } from "lucide-react";
 import { useIntegrationStore } from "../stores/integrationStore";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { useIsKnownFree } from "../lib/entitlement";
-import { COMPOSIO_KEY_PAGE_URL, listAuthConfigs, setIntegrationMode } from "../services/integrations";
+import {
+  COMPOSIO_KEY_PAGE_URL,
+  listAuthConfigs,
+  setIntegrationMode,
+} from "../services/integrations";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
 import type {
   AuthConfig,

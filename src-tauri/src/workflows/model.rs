@@ -130,6 +130,10 @@ pub struct WorkflowDefinition {
     pub created_at_ms: u64,
     #[serde(default)]
     pub updated_at_ms: u64,
+    /// Additive capability envelope (ADR-100). Absent for legacy/UI-created
+    /// workflows, which carry full local-user authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority: Option<crate::workflows::authority::WorkflowAuthority>,
 }
 
 fn default_revision() -> u32 {
@@ -168,6 +172,7 @@ impl WorkflowDefinition {
             } else {
                 recording.updated_at_ms
             },
+            authority: None,
         }
     }
 
@@ -503,6 +508,7 @@ mod tests {
             warnings: Vec::new(),
             created_at_ms: 1,
             updated_at_ms: 2,
+            authority: None,
         }
     }
 

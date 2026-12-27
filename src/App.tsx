@@ -5,20 +5,29 @@ import { AppShell } from "./components/AppShell";
 import { useDeveloperMode } from "./hooks/useDeveloperMode";
 import { useWatchStore } from "./stores/watchStore";
 
-const AgentDetail = lazy(() => import("./pages/AgentDetail").then((m) => ({ default: m.AgentDetail })));
+const AgentDetail = lazy(() =>
+  import("./pages/AgentDetail").then((m) => ({ default: m.AgentDetail })),
+);
 const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
 const Backups = lazy(() => import("./pages/Backups").then((m) => ({ default: m.Backups })));
 const Browsers = lazy(() => import("./pages/Browsers").then((m) => ({ default: m.Browsers })));
 const CloudPage = lazy(() => import("./pages/Cloud").then((m) => ({ default: m.CloudPage })));
-const Diagnostics = lazy(() => import("./pages/Diagnostics").then((m) => ({ default: m.Diagnostics })));
+const Diagnostics = lazy(() =>
+  import("./pages/Diagnostics").then((m) => ({ default: m.Diagnostics })),
+);
 const Files = lazy(() => import("./pages/Files").then((m) => ({ default: m.Files })));
-const Guide = lazy(() => import("./pages/Guide").then((m) => ({ default: m.Guide })));
 const Home = lazy(() => import("./pages/Home").then((m) => ({ default: m.Home })));
-const ProfileDetail = lazy(() => import("./pages/ProfileDetail").then((m) => ({ default: m.ProfileDetail })));
+const ProfileDetail = lazy(() =>
+  import("./pages/ProfileDetail").then((m) => ({ default: m.ProfileDetail })),
+);
 const Profiles = lazy(() => import("./pages/Profiles").then((m) => ({ default: m.Profiles })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
-const TaskStudio = lazy(() => import("./pages/TaskStudio").then((m) => ({ default: m.TaskStudio })));
-const Workspaces = lazy(() => import("./pages/Workspaces").then((m) => ({ default: m.Workspaces })));
+const TaskStudio = lazy(() =>
+  import("./pages/TaskStudio").then((m) => ({ default: m.TaskStudio })),
+);
+const Workspaces = lazy(() =>
+  import("./pages/Workspaces").then((m) => ({ default: m.Workspaces })),
+);
 
 /** Developer Mode gate (ADR-070 D3): hidden, not deleted. */
 function DeveloperOnly({ children }: { children: ReactNode }) {
@@ -45,35 +54,41 @@ export default function App() {
   }, []);
 
   return (
-    <Suspense fallback={<div className="grid min-h-[50vh] place-items-center text-sm text-muted">Loading Keres…</div>}>
+    <Suspense
+      fallback={
+        <div className="grid min-h-[50vh] place-items-center text-sm text-muted">
+          Loading Keres…
+        </div>
+      }
+    >
       <Routes>
-      <Route element={<AppShell />}>
-        <Route index element={<Home />} />
-        <Route path="profiles" element={<Profiles />} />
-        <Route path="profiles/:profileId" element={<ProfileDetail />} />
-        <Route path="browsers" element={<Browsers />} />
-        <Route path="agents" element={<Agents />} />
-        <Route path="agents/:agentId" element={<AgentDetail />} />
-        <Route path="create" element={<TaskStudio />} />
-        <Route path="tasks/:taskId/studio" element={<TaskStudio />} />
-        <Route path="tasks/new" element={<Navigate to="/create" replace />} />
-        <Route path="tasks" element={<Navigate to="/agents" replace />} />
-        <Route path="backups" element={<Backups />} />
-        <Route path="cloud" element={<CloudPage />} />
-        <Route path="workspaces" element={<Workspaces />} />
-        <Route path="files" element={<Files />} />
-        <Route path="guide" element={<Guide />} />
-        <Route
-          path="diagnostics"
-          element={
-            <DeveloperOnly>
-              <Diagnostics />
-            </DeveloperOnly>
-          }
-        />
-        <Route path="runtimes" element={<Navigate to="/diagnostics" replace />} />
-        <Route path="settings" element={<Settings />} />
-      </Route>
+        <Route element={<AppShell />}>
+          <Route index element={<Home />} />
+          <Route path="profiles" element={<Profiles />} />
+          <Route path="profiles/:profileId" element={<ProfileDetail />} />
+          <Route path="browsers" element={<Browsers />} />
+          <Route path="agents" element={<Agents />} />
+          <Route path="agents/:agentId" element={<AgentDetail />} />
+          <Route path="create" element={<TaskStudio />} />
+          <Route path="tasks/:taskId/studio" element={<TaskStudio />} />
+          <Route path="tasks/new" element={<Navigate to="/create" replace />} />
+          <Route path="tasks" element={<Navigate to="/agents" replace />} />
+          <Route path="backups" element={<Backups />} />
+          <Route path="cloud" element={<CloudPage />} />
+          <Route path="workspaces" element={<Workspaces />} />
+          <Route path="files" element={<Files />} />
+          <Route path="guide" element={<Navigate to="/settings" replace />} />
+          <Route
+            path="diagnostics"
+            element={
+              <DeveloperOnly>
+                <Diagnostics />
+              </DeveloperOnly>
+            }
+          />
+          <Route path="runtimes" element={<Navigate to="/diagnostics" replace />} />
+          <Route path="settings" element={<Settings />} />
+        </Route>
       </Routes>
     </Suspense>
   );

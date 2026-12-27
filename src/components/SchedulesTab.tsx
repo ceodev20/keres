@@ -219,8 +219,7 @@ function ScheduleRow({
               data-testid={`schedule-edit-${task.id}`}
               title="Change when this runs, right here"
             >
-              <CalendarClock size={12} aria-hidden="true" />{" "}
-              {ended ? "Schedule again" : "Change"}
+              <CalendarClock size={12} aria-hidden="true" /> {ended ? "Schedule again" : "Change"}
             </Button>
             <Button
               variant="ghost"
@@ -234,9 +233,7 @@ function ScheduleRow({
             </Button>
           </div>
         </div>
-        {editing ? (
-          <ScheduleDialog task={task} onClose={() => setEditing(false)} />
-        ) : null}
+        {editing ? <ScheduleDialog task={task} onClose={() => setEditing(false)} /> : null}
       </Card>
     </li>
   );

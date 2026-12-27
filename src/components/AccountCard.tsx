@@ -435,7 +435,6 @@ export function AccountCard() {
         ) : null}
 
         <PrivacySection />
-
       </CardBody>
     </Card>
   );

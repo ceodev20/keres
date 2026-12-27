@@ -75,6 +75,23 @@ export function chromiumBrowserLabel(id: string | null | undefined): string {
   return CHROMIUM_BROWSER_LABELS[normalized] ?? `Chromium (${id?.trim()})`;
 }
 
+/** True when a profile's desktop Chromium variant is not available in Cloud. */
+export function cloudUsesManagedChromium(
+  profile: Pick<ProfileDescriptor, "engine" | "chromiumBrowser">,
+): boolean {
+  if (profile.engine !== "chromium") return false;
+  const browser = (profile.chromiumBrowser ?? "").trim().toLowerCase();
+  return browser !== "" && browser !== "automatic" && browser !== "managed";
+}
+
+/** Human label for the cloud browser picker (desktop choice -> cloud runtime). */
+export function cloudBrowserLabel(
+  profile: Pick<ProfileDescriptor, "engine" | "chromiumBrowser">,
+): string {
+  const local = profileBrowserLabel(profile);
+  return cloudUsesManagedChromium(profile) ? `${local} → Keres Chromium in Cloud` : local;
+}
+
 export function profileBrowserLabel(
   profile: Pick<ProfileDescriptor, "engine" | "chromiumBrowser">,
 ): string {

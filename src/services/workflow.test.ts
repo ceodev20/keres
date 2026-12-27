@@ -99,7 +99,8 @@ describe("workflow facade", () => {
       workflow: WorkflowDefinition;
     };
     expect(sent.workflow.steps.map((step) => step.seq)).toEqual([1, 2]);
-  });  it("defaults migration to a dry run", async () => {
+  });
+  it("defaults migration to a dry run", async () => {
     mocks.invoke.mockResolvedValueOnce({
       dryRun: true,
       humanCreated: 1,

@@ -29,3 +29,14 @@ Direct Playwright/CDP attachment to cloud profiles is also not part of this
 build: the cloud runner binds Chromium's devtools port to loopback inside the
 machine, and no authenticated CDP/BiDi WebSocket proxy exists yet. Adding one
 is an architectural change that needs its own ADR and threat review.
+
+## Workflow authoring and capture (ADR-100)
+
+Settings → AI access has a separate **Let agents create and edit workflows and tasks**
+toggle (default off). When enabled, an MCP client can use the same shared
+`WorkflowAuthoring` service as Task Studio: plan with Keres AI, capture live
+browser work (with the existing pill/Task Studio view), compose any step kind,
+verify/prove before adding, save canonical revisions, promote AI steps, and
+manage tasks, schedules, watches and workspace files. The browser access preset
+still caps which steps a connection may author and `WorkflowAuthority` is
+enforced at authoring and playback. See `api/MCP_API.md` §5b.

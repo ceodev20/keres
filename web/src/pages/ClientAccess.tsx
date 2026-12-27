@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { Bell, KeyRound, Loader2, LogOut, MessageSquare, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import {
+  Bell,
+  KeyRound,
+  Loader2,
+  LogOut,
+  MessageSquare,
+  MonitorSmartphone,
+  ShieldCheck,
+} from "lucide-react";
 import { BrandMark } from "../components/Brand";
 import { clientPushState, enableClientPush } from "../lib/clientPush";
 import {
@@ -19,7 +27,8 @@ function errorText(error: unknown): string {
   if (error instanceof ClientApiError) {
     if (error.code === "CLIENT_WORKSPACE_PAUSED") return "Your workspace is paused right now.";
     if (error.code === "CLIENT_KEY_INVALID") return "That access key is not valid.";
-    if (error.code === "CLIENT_SEAT_BOUND") return "This seat is connected to another device. Ask your agency to reset it.";
+    if (error.code === "CLIENT_SEAT_BOUND")
+      return "This seat is connected to another device. Ask your agency to reset it.";
     return error.message;
   }
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -65,7 +74,9 @@ export function ClientAccessPage() {
 
   useEffect(() => {
     if (step !== "console") return;
-    void clientPushState().then(setPushState).catch(() => undefined);
+    void clientPushState()
+      .then(setPushState)
+      .catch(() => undefined);
   }, [step]);
 
   const exchange = async (event: React.FormEvent) => {
@@ -158,7 +169,11 @@ export function ClientAccessPage() {
                 })()
               }
             >
-              {browserBusy ? <Loader2 size={14} className="spin" /> : <MonitorSmartphone size={14} />}
+              {browserBusy ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                <MonitorSmartphone size={14} />
+              )}
               Open browser
             </button>
             {pushState === "on" ? (
@@ -185,7 +200,9 @@ export function ClientAccessPage() {
           <div className="inline" style={{ justifyContent: "space-between", gap: 12 }}>
             <div>
               <div className="kicker">Client workspace</div>
-              <h1 className="title" style={{ margin: "4px 0 2px" }}>{me.workspaceName}</h1>
+              <h1 className="title" style={{ margin: "4px 0 2px" }}>
+                {me.workspaceName}
+              </h1>
               <p className="lede" style={{ margin: 0 }}>
                 {me.label} · {me.role === "operator" ? "Operator" : "Viewer"}
               </p>
@@ -197,7 +214,10 @@ export function ClientAccessPage() {
           {paused ? (
             <div className="notice" style={{ marginTop: 14 }}>
               <ShieldCheck size={16} />
-              <span>Your agency paused this workspace. Messages stay here and the console returns when it resumes.</span>
+              <span>
+                Your agency paused this workspace. Messages stay here and the console returns when
+                it resumes.
+              </span>
             </div>
           ) : null}
         </div>
@@ -205,22 +225,35 @@ export function ClientAccessPage() {
         <div className="grid two" style={{ marginTop: 18 }}>
           <section className="card pad">
             <div className="inline" style={{ justifyContent: "space-between" }}>
-              <h2 className="title" style={{ fontSize: 17, margin: 0 }}>Messages</h2>
+              <h2 className="title" style={{ fontSize: 17, margin: 0 }}>
+                Messages
+              </h2>
               <MessageSquare size={16} />
             </div>
             {messages.length === 0 ? (
-              <p className="lede" style={{ marginTop: 12 }}>No messages from your agency yet.</p>
+              <p className="lede" style={{ marginTop: 12 }}>
+                No messages from your agency yet.
+              </p>
             ) : (
               <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
                 {messages.map((message) => (
                   <article key={message.messageId} className="card pad" style={{ padding: 12 }}>
                     <div className="inline" style={{ justifyContent: "space-between", gap: 8 }}>
                       <strong style={{ fontSize: 13.5 }}>{message.title}</strong>
-                      {message.priority === "high" ? <span className="badge amber">Important</span> : null}
+                      {message.priority === "high" ? (
+                        <span className="badge amber">Important</span>
+                      ) : null}
                     </div>
-                    <p style={{ margin: "6px 0", fontSize: 13, color: "var(--muted)" }}>{message.body}</p>
+                    <p style={{ margin: "6px 0", fontSize: 13, color: "var(--muted)" }}>
+                      {message.body}
+                    </p>
                     {message.link ? (
-                      <a href={message.link} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>
+                      <a
+                        href={message.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ fontSize: 12.5 }}
+                      >
                         Open link
                       </a>
                     ) : null}
@@ -230,13 +263,17 @@ export function ClientAccessPage() {
                           className="btn ghost sm"
                           type="button"
                           onClick={() =>
-                            void clientApi.mark(message.messageId, "read").then(() =>
-                              setMessages((current) =>
-                                current.map((entry) =>
-                                  entry.messageId === message.messageId ? { ...entry, read: true } : entry,
+                            void clientApi
+                              .mark(message.messageId, "read")
+                              .then(() =>
+                                setMessages((current) =>
+                                  current.map((entry) =>
+                                    entry.messageId === message.messageId
+                                      ? { ...entry, read: true }
+                                      : entry,
+                                  ),
                                 ),
-                              ),
-                            )
+                              )
                           }
                         >
                           Mark read
@@ -251,15 +288,17 @@ export function ClientAccessPage() {
                           className="btn soft sm"
                           type="button"
                           onClick={() =>
-                            void clientApi.mark(message.messageId, "acknowledge").then(() =>
-                              setMessages((current) =>
-                                current.map((entry) =>
-                                  entry.messageId === message.messageId
-                                    ? { ...entry, read: true, acknowledged: true }
-                                    : entry,
+                            void clientApi
+                              .mark(message.messageId, "acknowledge")
+                              .then(() =>
+                                setMessages((current) =>
+                                  current.map((entry) =>
+                                    entry.messageId === message.messageId
+                                      ? { ...entry, read: true, acknowledged: true }
+                                      : entry,
+                                  ),
                                 ),
-                              ),
-                            )
+                              )
                           }
                         >
                           Acknowledge
@@ -274,11 +313,15 @@ export function ClientAccessPage() {
 
           <section className="card pad">
             <div className="inline" style={{ justifyContent: "space-between" }}>
-              <h2 className="title" style={{ fontSize: 17, margin: 0 }}>From Keres</h2>
+              <h2 className="title" style={{ fontSize: 17, margin: 0 }}>
+                From Keres
+              </h2>
               <ShieldCheck size={16} />
             </div>
             {announcements.length === 0 ? (
-              <p className="lede" style={{ marginTop: 12 }}>No platform notices right now.</p>
+              <p className="lede" style={{ marginTop: 12 }}>
+                No platform notices right now.
+              </p>
             ) : (
               <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
                 {announcements.map((item) => (
@@ -287,9 +330,16 @@ export function ClientAccessPage() {
                       <strong style={{ fontSize: 13.5 }}>{item.title}</strong>
                       {!item.read ? <span className="badge blue">New</span> : null}
                     </div>
-                    <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--muted)" }}>{item.body}</p>
+                    <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--muted)" }}>
+                      {item.body}
+                    </p>
                     {item.link ? (
-                      <a href={item.link} target="_blank" rel="noreferrer" style={{ fontSize: 12.5 }}>
+                      <a
+                        href={item.link}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ fontSize: 12.5 }}
+                      >
                         Details
                       </a>
                     ) : null}
@@ -299,13 +349,17 @@ export function ClientAccessPage() {
                         type="button"
                         style={{ marginTop: 8 }}
                         onClick={() =>
-                          void clientApi.readAnnouncement(item.announcementId).then(() =>
-                            setAnnouncements((current) =>
-                              current.map((entry) =>
-                                entry.announcementId === item.announcementId ? { ...entry, read: true } : entry,
+                          void clientApi
+                            .readAnnouncement(item.announcementId)
+                            .then(() =>
+                              setAnnouncements((current) =>
+                                current.map((entry) =>
+                                  entry.announcementId === item.announcementId
+                                    ? { ...entry, read: true }
+                                    : entry,
+                                ),
                               ),
-                            ),
-                          )
+                            )
                         }
                       >
                         Mark read
@@ -327,7 +381,9 @@ export function ClientAccessPage() {
     <div className="auth-page">
       <div className="auth-card">
         <BrandMark size={46} />
-        <h1>{step === "setup" ? "Set your passkey" : returning ? "Client sign in" : "Client access"}</h1>
+        <h1>
+          {step === "setup" ? "Set your passkey" : returning ? "Client sign in" : "Client access"}
+        </h1>
         <p>
           {step === "setup"
             ? "Choose a passkey you will remember. It never leaves this device in plaintext."
@@ -354,7 +410,8 @@ export function ClientAccessPage() {
             </div>
             {error ? <p style={{ color: "var(--red)", fontSize: 12.5 }}>{error}</p> : null}
             <button className="btn primary" type="submit" disabled={busy || passkey.length < 8}>
-              {busy ? <Loader2 className="spin" size={15} /> : <ShieldCheck size={15} />} Save passkey
+              {busy ? <Loader2 className="spin" size={15} /> : <ShieldCheck size={15} />} Save
+              passkey
             </button>
           </form>
         ) : returning ? (

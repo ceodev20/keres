@@ -291,6 +291,7 @@ mod tests {
             created_at_ms: 1_000,
             updated_at_ms: 1_000,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         }
     }
 

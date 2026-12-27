@@ -72,7 +72,9 @@ function PlanCard({
       </div>
       <p className="mt-2 text-2xl font-semibold tracking-tight text-text">
         {price(product)}
-        {product.priceCents > 0 ? <span className="text-xs font-normal text-muted">/mo</span> : null}
+        {product.priceCents > 0 ? (
+          <span className="text-xs font-normal text-muted">/mo</span>
+        ) : null}
       </p>
       {alwaysOnIncluded > 0 ? (
         <p className="mt-1 text-xs font-medium text-brand-500">
@@ -81,7 +83,8 @@ function PlanCard({
       ) : null}
       <ul className="mt-3 flex-1 space-y-1.5 text-xs text-muted">
         <li className="flex items-center gap-1.5">
-          <Check size={12} className="text-success" /> {product.credits.toLocaleString()} credits / month
+          <Check size={12} className="text-success" /> {product.credits.toLocaleString()} credits /
+          month
         </li>
         <li className="flex items-center gap-1.5">
           <Check size={12} className="text-success" />
@@ -89,15 +92,16 @@ function PlanCard({
           {product.workspaceLimit === 1 ? "" : "s"}
         </li>
         <li className="flex items-center gap-1.5">
-          <Check size={12} className="text-success" /> Remote access from phone, tablet, iPad,
-          or any browser
+          <Check size={12} className="text-success" /> Remote access from phone, tablet, iPad, or
+          any browser
         </li>
         <li className="flex items-center gap-1.5">
           <Check size={12} className="text-success" /> 24/7 scheduled cloud runs
         </li>
         {alwaysOnIncluded > 0 ? (
           <li className="flex items-center gap-1.5">
-            <Check size={12} className="text-success" /> Includes {alwaysOnIncluded} Always-On workspace{alwaysOnIncluded === 1 ? "" : "s"}
+            <Check size={12} className="text-success" /> Includes {alwaysOnIncluded} Always-On
+            workspace{alwaysOnIncluded === 1 ? "" : "s"}
           </li>
         ) : null}
         {isPro ? (
@@ -117,7 +121,7 @@ function PlanCard({
         {busy === product.sku ? <Loader2 size={13} className="animate-spin" /> : null}
         {product.priceCents === 0
           ? "Included"
-          : actionLabel ?? `Buy ${product.name} — ${price(product)}/mo`}
+          : (actionLabel ?? `Buy ${product.name} — ${price(product)}/mo`)}
       </Button>
     </div>
   );
@@ -194,12 +198,8 @@ export function PricingTable({
     return product.sku === "plan_plus" || product.sku === "plan_pro";
   });
   const paidPlan = planSku === "plan_plus" || planSku === "plan_pro";
-  const packs = paidPlan
-    ? catalog.products.filter((product) => product.kind === "pack")
-    : [];
-  const addons = paidPlan
-    ? catalog.products.filter((product) => product.kind === "addon")
-    : [];
+  const packs = paidPlan ? catalog.products.filter((product) => product.kind === "pack") : [];
+  const addons = paidPlan ? catalog.products.filter((product) => product.kind === "addon") : [];
 
   return (
     <div className="space-y-4">
@@ -227,7 +227,8 @@ export function PricingTable({
 
       {planSku === "plan_pro" ? (
         <div className="rounded-xl border border-line bg-surface2/50 p-3 text-xs text-muted">
-          Pro is your current plan. It includes 1 Always-On workspace. You can add extra Always-On workspaces or credits below.
+          Pro is your current plan. It includes 1 Always-On workspace. You can add extra Always-On
+          workspaces or credits below.
         </div>
       ) : (
         <div className={`grid gap-3 ${compact ? "sm:grid-cols-2" : "sm:grid-cols-2"}`}>

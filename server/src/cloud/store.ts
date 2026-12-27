@@ -76,8 +76,16 @@ export interface CloudStore {
   closingSessions(limit?: number): Promise<CloudSession[]>;
 
   saveNetworkUsage(entry: CloudNetworkUsage): Promise<void>;
-  latestNetworkUsage(accountId: string, appName: string, kind: CloudNetworkUsage["kind"]): Promise<CloudNetworkUsage | null>;
-  listNetworkUsage(accountId: string, workspaceId: string, limit: number): Promise<CloudNetworkUsage[]>;
+  latestNetworkUsage(
+    accountId: string,
+    appName: string,
+    kind: CloudNetworkUsage["kind"],
+  ): Promise<CloudNetworkUsage | null>;
+  listNetworkUsage(
+    accountId: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<CloudNetworkUsage[]>;
 
   getCloudSettings(accountId: string, workspaceId: string): Promise<CloudWorkspaceSettings | null>;
   saveCloudSettings(settings: CloudWorkspaceSettings): Promise<void>;
@@ -347,9 +355,7 @@ export class MemoryCloudStore implements CloudStore {
         (bundle) =>
           bundle.accountId === accountId &&
           bundle.profileGroupId === profileGroupId &&
-          (workspaceId
-            ? bundle.workspaceId === workspaceId || bundle.workspaceId === ""
-            : true) &&
+          (workspaceId ? bundle.workspaceId === workspaceId || bundle.workspaceId === "" : true) &&
           (scope ? (bundle.bundleScope ?? "workspace") === scope : true) &&
           bundle.revokedAtMs === null &&
           bundle.objectKey.length > 0,
@@ -786,9 +792,7 @@ function sessionFromRow(row: Row): CloudSession {
     runnerClaimedAtMs: row.runner_claimed_at ? ms(row.runner_claimed_at) : 0,
     saveProgress: String(row.save_progress ?? ""),
     saveProgressAtMs: row.save_progress_at ? ms(row.save_progress_at) : 0,
-    saveRetryRequestedAtMs: row.save_retry_requested_at
-      ? ms(row.save_retry_requested_at)
-      : 0,
+    saveRetryRequestedAtMs: row.save_retry_requested_at ? ms(row.save_retry_requested_at) : 0,
     createdAtMs: ms(row.created_at),
   };
 }
@@ -816,13 +820,9 @@ function sessionRow(session: CloudSession): Row {
     error_code: session.errorCode ?? "",
     error_message: session.errorMessage ?? "",
     launch_config: session.launchConfig ?? null,
-    runner_claimed_at: session.runnerClaimedAtMs
-      ? iso(session.runnerClaimedAtMs)
-      : null,
+    runner_claimed_at: session.runnerClaimedAtMs ? iso(session.runnerClaimedAtMs) : null,
     save_progress: session.saveProgress ?? "",
-    save_progress_at: session.saveProgressAtMs
-      ? iso(session.saveProgressAtMs)
-      : null,
+    save_progress_at: session.saveProgressAtMs ? iso(session.saveProgressAtMs) : null,
     save_retry_requested_at: session.saveRetryRequestedAtMs
       ? iso(session.saveRetryRequestedAtMs)
       : null,
@@ -1297,4 +1297,3 @@ export class SupabaseCloudStore implements CloudStore {
     return rows.map(networkUsageFromRow);
   }
 }
-

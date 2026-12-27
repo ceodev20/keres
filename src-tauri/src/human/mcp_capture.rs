@@ -331,7 +331,7 @@ fn split_target(
 /// Translates one successful automation op into a replayable human step.
 /// Returns `None` for ops with no human-step form (reads, snapshots, raw
 /// evaluates, focus/blur, mouse paths) — skipped, never faked.
-fn translate_op(
+pub(crate) fn translate_op(
     op: &AutomationOperation,
     ref_locator: Option<&Locator>,
     page_url: Option<String>,

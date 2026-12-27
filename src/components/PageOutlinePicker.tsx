@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, LayoutList, Loader2, MousePointer2, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  ChevronRight,
+  LayoutList,
+  Loader2,
+  MousePointer2,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 
 import { Button, Modal, toast } from "./ui";
 import { pickWatchArea, releaseWatchPreview, watchOutline } from "../services/watch";
@@ -34,7 +41,6 @@ function nodeFromPick(target: PickedTarget): PageOutlineNode {
     suggested: true,
   };
 }
-
 
 function NodeRow({
   node,
@@ -155,10 +161,7 @@ export function PageOutlinePicker({
   };
 
   const suggested = useMemo(
-    () =>
-      outline
-        ? outline.nodes.filter((node) => outline.suggestions.includes(node.id))
-        : [],
+    () => (outline ? outline.nodes.filter((node) => outline.suggestions.includes(node.id)) : []),
     [outline],
   );
 
@@ -175,7 +178,12 @@ export function PageOutlinePicker({
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <div className="flex gap-2">
-            <Button size="sm" variant="ghost" onClick={() => void load()} disabled={loading || picking}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void load()}
+              disabled={loading || picking}
+            >
               <RefreshCw size={12} className={loading ? "animate-spin" : ""} /> Refresh
             </Button>
             <Button
@@ -255,4 +263,3 @@ export function PageOutlinePicker({
     </Modal>
   );
 }
-

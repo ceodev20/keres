@@ -508,9 +508,10 @@ export function Backups() {
           </Field>
 
           <p className="text-xs text-muted">
-            AI agents &amp; memory includes agent definitions, memory, and run history. Provider keys stay
-            in the OS keychain. Tasks &amp; schedules includes task definitions and their schedules; saved
-            task flows are not included yet, so restored tasks may need their flow reattached.
+            AI agents &amp; memory includes agent definitions, memory, and run history. Provider
+            keys stay in the OS keychain. Tasks &amp; schedules includes task definitions and their
+            schedules; saved task flows are not included yet, so restored tasks may need their flow
+            reattached.
           </p>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {(
@@ -796,8 +797,3 @@ export function Backups() {
     </div>
   );
 }
-
-
-
-
-

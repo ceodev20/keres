@@ -122,9 +122,10 @@ export function createClientAccessGateway(deps: ClientAccessDeps) {
         return await handleClient(req, env, path, service);
       }
 
-      const owner = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/(access-keys|seats|messages)(?:\/([^/]+))?(?:\/(receipts))?\/?$/.exec(
-        path,
-      );
+      const owner =
+        /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/(access-keys|seats|messages)(?:\/([^/]+))?(?:\/(receipts))?\/?$/.exec(
+          path,
+        );
       if (!owner) return null;
       const accountId = await deps.verifySession(req, env);
       if (!accountId) return fail("AUTH_REQUIRED", "Sign in to manage this workspace.", 401);
@@ -286,7 +287,11 @@ export function createClientAccessGateway(deps: ClientAccessDeps) {
       const body = await readJson(req);
       const keys = (body.keys ?? {}) as { p256dh?: unknown; auth?: unknown };
       const endpoint = typeof body.endpoint === "string" ? body.endpoint : "";
-      if (!validPushEndpoint(endpoint) || typeof keys.p256dh !== "string" || typeof keys.auth !== "string") {
+      if (
+        !validPushEndpoint(endpoint) ||
+        typeof keys.p256dh !== "string" ||
+        typeof keys.auth !== "string"
+      ) {
         return fail("CLIENT_PUSH_INVALID", "A complete push subscription is required.", 400);
       }
       await service.savePush(context.seat.seatId, {
@@ -320,13 +325,22 @@ export function createClientAccessGateway(deps: ClientAccessDeps) {
       const owner = await service.ownerAccountForWorkspace(context.workspace.workspaceId);
       const status = await cloud.status(owner, context.workspace.workspaceId);
       const machine = status.machines[0];
-      if (!machine) return fail("CLIENT_CLOUD_UNAVAILABLE", "Cloud is not set up for this workspace.", 409);
+      if (!machine)
+        return fail("CLIENT_CLOUD_UNAVAILABLE", "Cloud is not set up for this workspace.", 409);
       const profileId =
         typeof body.profileId === "string" && body.profileId
           ? body.profileId.slice(0, 128)
           : machine.profileGroupId;
-      const loginUrl = typeof body.loginUrl === "string" ? body.loginUrl.slice(0, 2048) : "about:blank";
-      const created = await cloud.createRemoteLogin(owner, machine.machineId, profileId, loginUrl, true, null);
+      const loginUrl =
+        typeof body.loginUrl === "string" ? body.loginUrl.slice(0, 2048) : "about:blank";
+      const created = await cloud.createRemoteLogin(
+        owner,
+        machine.machineId,
+        profileId,
+        loginUrl,
+        true,
+        null,
+      );
       const origin =
         env.PUBLIC_ORIGIN && env.PUBLIC_ORIGIN.startsWith("https://")
           ? env.PUBLIC_ORIGIN.replace(/\/$/, "")

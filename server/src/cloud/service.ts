@@ -173,12 +173,7 @@ export interface CloudAlertHooks {
 }
 
 export interface CloudCreditHooks {
-  reserve(
-    orgId: string,
-    workspaceId: string,
-    runId: string,
-    creditWeight: number,
-  ): Promise<void>;
+  reserve(orgId: string, workspaceId: string, runId: string, creditWeight: number): Promise<void>;
   settle(
     orgId: string,
     workspaceId: string,
@@ -288,11 +283,7 @@ export function normalizePublicBaseUrl(raw: string): string {
     );
   }
   if (parsed.protocol !== "https:") {
-    throw new CloudError(
-      "CLOUD_INVALID_REQUEST",
-      "Public browser URL must use https://.",
-      400,
-    );
+    throw new CloudError("CLOUD_INVALID_REQUEST", "Public browser URL must use https://.", 400);
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new CloudError(
@@ -391,10 +382,7 @@ export class CloudService {
    * A provider machine is destroyed first; if destruction fails the row stays
    * visible to the retry sweep instead of becoming an orphan.
    */
-  private async cleanupStaleTransientRuns(
-    accountId: string,
-    workspaceId: string,
-  ): Promise<void> {
+  private async cleanupStaleTransientRuns(accountId: string, workspaceId: string): Promise<void> {
     const now = this.now();
     const stale = (await this.store.listMachines(accountId)).filter(
       (machine) =>
@@ -486,9 +474,7 @@ export class CloudService {
     const now = this.now();
     const connectionMode = input.connectionMode === "fixed" ? "fixed" : "automatic";
     const existing = (await this.store.listMachines(accountId)).find(
-      (machine) =>
-        machine.workspaceId === workspaceId &&
-        this.isDurableCloudSetup(machine),
+      (machine) => machine.workspaceId === workspaceId && this.isDurableCloudSetup(machine),
     );
     if (existing) {
       const currentMode = existing.connectionMode ?? "automatic";
@@ -660,9 +646,7 @@ export class CloudService {
   ): Promise<{ machine: CloudMachine; token: string }> {
     const now = this.now();
     const existing = (await this.store.listMachines(accountId)).find(
-      (machine) =>
-        machine.provider === "byo" &&
-        machine.workspaceId === workspaceId,
+      (machine) => machine.provider === "byo" && machine.workspaceId === workspaceId,
     );
     const token = randomToken();
     const tokenHash = await hashToken(token);
@@ -746,7 +730,10 @@ export class CloudService {
       .length;
   }
 
-  async status(accountId: string, workspaceId = ""): Promise<{
+  async status(
+    accountId: string,
+    workspaceId = "",
+  ): Promise<{
     machines: CloudMachine[];
     jobs: CloudJob[];
     schedules: CloudSchedule[];
@@ -764,8 +751,7 @@ export class CloudService {
     await this.cleanupStaleTransientRuns(accountId, workspaceId);
     const stored = (await this.store.listMachines(accountId)).filter(
       (machine) =>
-        (!workspaceId || machine.workspaceId === workspaceId) &&
-        !this.isTransientRun(machine),
+        (!workspaceId || machine.workspaceId === workspaceId) && !this.isTransientRun(machine),
     );
     const machines: CloudMachine[] = [];
     for (const machine of stored) {
@@ -893,10 +879,7 @@ export class CloudService {
     return updated;
   }
 
-  async cloudSettings(
-    accountId: string,
-    workspaceId: string,
-  ): Promise<CloudWorkspaceSettings> {
+  async cloudSettings(accountId: string, workspaceId: string): Promise<CloudWorkspaceSettings> {
     const stored = await this.store.getCloudSettings(accountId, workspaceId);
     if (stored) return stored;
     return {
@@ -993,11 +976,7 @@ export class CloudService {
       }
     }
     await this.store.deleteMachine(accountId, machineId);
-    if (
-      machine.connectionMode === "fixed" &&
-      machine.workspaceAppName &&
-      this.provider.deleteApp
-    ) {
+    if (machine.connectionMode === "fixed" && machine.workspaceAppName && this.provider.deleteApp) {
       try {
         await this.provider.deleteApp(machine.workspaceAppName);
       } catch {
@@ -1502,8 +1481,8 @@ export class CloudService {
       if (!latest) return;
       const pending =
         latest.stateStatus === "saving" ||
-        (!latest.stateStatus || latest.stateStatus === "none") &&
-          (latest.state === "closed" || latest.state === "expired");
+        ((!latest.stateStatus || latest.stateStatus === "none") &&
+          (latest.state === "closed" || latest.state === "expired"));
       if (!pending) return;
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -1527,11 +1506,7 @@ export class CloudService {
     viewportDpr = 1,
   ): Promise<{ session: CloudSession; token: string }> {
     let machine = await this.requireMachine(accountId, machineId);
-    if (
-      machine.provider !== "fly" &&
-      machine.provider !== "byo" &&
-      machine.provider !== "memory"
-    ) {
+    if (machine.provider !== "fly" && machine.provider !== "byo" && machine.provider !== "memory") {
       throw new CloudError(
         "CLOUD_BROWSER_UNSUPPORTED",
         "This runner cannot stream a cloud browser.",
@@ -1567,9 +1542,9 @@ export class CloudService {
         );
       }
       this.ensureRunnerCompatible(machine);
-      const active = (await this.store.activeSessionsForMachine(machine.machineId, this.now())).filter(
-        (session) => session.phase !== "failed" && session.phase !== "closed",
-      );
+      const active = (
+        await this.store.activeSessionsForMachine(machine.machineId, this.now())
+      ).filter((session) => session.phase !== "failed" && session.phase !== "closed");
       if (active.length > 0) {
         throw new CloudError(
           "CLOUD_BUSY",
@@ -1611,7 +1586,9 @@ export class CloudService {
         } catch (error) {
           throw new CloudError(
             "CLOUD_CREDITS_EXHAUSTED",
-            error instanceof Error ? error.message : "Not enough credits to open the cloud browser.",
+            error instanceof Error
+              ? error.message
+              : "Not enough credits to open the cloud browser.",
             402,
           );
         }
@@ -1834,7 +1811,8 @@ export class CloudService {
         ...candidate,
         phase: "failed",
         errorCode: "CLOUD_PROFILE_STATE_UNREADABLE",
-        errorMessage: "The saved Cloud profile could not be unlocked. Sync this profile again from Keres desktop.",
+        errorMessage:
+          "The saved Cloud profile could not be unlocked. Sync this profile again from Keres desktop.",
       };
       await this.store.updateSession(failed);
       throw new CloudError(
@@ -1851,7 +1829,8 @@ export class CloudService {
         ...candidate,
         phase: "failed",
         errorCode: "CLOUD_PROFILE_STATE_UNREADABLE",
-        errorMessage: "The saved Cloud profile could not be unlocked. Sync this profile again from Keres desktop.",
+        errorMessage:
+          "The saved Cloud profile could not be unlocked. Sync this profile again from Keres desktop.",
       };
       await this.store.updateSession(failed);
       throw new CloudError(
@@ -1875,10 +1854,7 @@ export class CloudService {
   }
 
   /** Lets a runner watch its interactive session for close/expiry requests. */
-  async runnerSessionStatus(
-    machine: CloudMachine,
-    sessionId: string,
-  ): Promise<CloudSession> {
+  async runnerSessionStatus(machine: CloudMachine, sessionId: string): Promise<CloudSession> {
     const session = await this.store.getSession(sessionId);
     if (!session || session.machineId !== machine.machineId) {
       throw new CloudError("CLOUD_SESSION_EXPIRED", "Session not found.", 404);
@@ -2117,7 +2093,8 @@ export class CloudService {
       return updated;
     }
     const failed =
-      explicitStatus === "failed" || (!bundleId && explicitStatus !== "saved" && explicitStatus !== "saving");
+      explicitStatus === "failed" ||
+      (!bundleId && explicitStatus !== "saved" && explicitStatus !== "saving");
     const updated: CloudSession = failed
       ? {
           ...session,
@@ -2234,9 +2211,7 @@ export class CloudService {
       stateError: "",
       saveProgress: skipRunnerSave ? "saved" : "closing",
       saveProgressAtMs: closedAtMs,
-      ...(skipRunnerSave
-        ? { stateSavedAtMs: closedAtMs }
-        : { saveRetryRequestedAtMs: 0 }),
+      ...(skipRunnerSave ? { stateSavedAtMs: closedAtMs } : { saveRetryRequestedAtMs: 0 }),
     };
     await this.store.updateSession(closed);
     const machine = await this.store.getMachine(accountId, session.machineId);
@@ -2352,13 +2327,16 @@ export class CloudService {
     const saveStartedAt = session.closedAtMs || session.createdAtMs;
     let current = session;
     if (
-      (current.stateStatus === "saving" || !current.stateStatus || current.stateStatus === "none") &&
+      (current.stateStatus === "saving" ||
+        !current.stateStatus ||
+        current.stateStatus === "none") &&
       now - saveStartedAt > CLOUD_INTERACTIVE_SAVE_TIMEOUT_MS
     ) {
       current = {
         ...current,
         stateStatus: "failed",
-        stateError: "Timed out while saving the browser profile to Cloud. You can retry from Save & close.",
+        stateError:
+          "Timed out while saving the browser profile to Cloud. You can retry from Save & close.",
         saveProgress: "timed_out",
         saveProgressAtMs: now,
       };
@@ -2459,9 +2437,7 @@ export class CloudService {
     return this.updateMachine(machine, patch);
   }
 
-  async claimJob(
-    machine: CloudMachine,
-  ): Promise<{
+  async claimJob(machine: CloudMachine): Promise<{
     job: CloudJob;
     jobToken: string;
     bundleKey: string | null;
@@ -2537,19 +2513,16 @@ export class CloudService {
       throw new CloudError("CLOUD_JOB_NOT_FOUND", "Job not found.", 404);
     }
     const now = this.now();
-    const phase = String(progress.phase ?? "").trim().slice(0, 80);
+    const phase = String(progress.phase ?? "")
+      .trim()
+      .slice(0, 80);
     const meaningfulPhase =
-      phase &&
-      phase !== "running" &&
-      phase !== "waiting_for_schedule" &&
-      phase !== "keepalive";
+      phase && phase !== "running" && phase !== "waiting_for_schedule" && phase !== "keepalive";
     await this.store.updateJob({
       ...job,
       state: job.state === "claimed" ? "running" : job.state,
       leaseExpiresAtMs: now + CLOUD_LEASE_MS,
-      ...(meaningfulPhase
-        ? { progressPhase: phase, progressUpdatedAtMs: now }
-        : {}),
+      ...(meaningfulPhase ? { progressPhase: phase, progressUpdatedAtMs: now } : {}),
     });
     if (machine.state === "waking") {
       await this.updateMachine(machine, { state: "running", lastWakeAtMs: now });
@@ -2696,7 +2669,10 @@ export class CloudService {
     await this.updateMachine(machine, { state: "stopped", lastSleepAtMs: this.now() });
   }
 
-  async usage(accountId: string, workspaceId = ""): Promise<{
+  async usage(
+    accountId: string,
+    workspaceId = "",
+  ): Promise<{
     minutesUsed: number;
     jobMinutes: number;
     interactiveMinutes: number;
@@ -2901,7 +2877,9 @@ export class CloudService {
         .filter((machine) => machine.providerMachineId)
         .map((machine) => [machine.providerMachineId, machine]),
     );
-    const appNames = [...new Set(machines.map((machine) => machine.workspaceAppName).filter(Boolean))];
+    const appNames = [
+      ...new Set(machines.map((machine) => machine.workspaceAppName).filter(Boolean)),
+    ];
     const rows = (
       await Promise.all(
         appNames.map(async (appName) => {
@@ -3121,8 +3099,7 @@ export class CloudService {
           packForSize(machine.size).creditWeight,
         );
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Not enough credits for this run.";
+        const message = error instanceof Error ? error.message : "Not enough credits for this run.";
         const blocked = await this.store.createJob(
           this.newJob(
             schedule.accountId,
@@ -3448,7 +3425,13 @@ export class CloudService {
       updatedAtMs: now,
     };
     await this.store.updateMachine(updated);
-    await this.startMachineUsage(machine.accountId, machine.machineId, now, machine.orgId, machine.workspaceId);
+    await this.startMachineUsage(
+      machine.accountId,
+      machine.machineId,
+      now,
+      machine.orgId,
+      machine.workspaceId,
+    );
     try {
       await this.provider.startMachine(updated, token, extraEnv);
     } catch (error) {
@@ -3507,11 +3490,7 @@ export class CloudService {
         } else {
           if (this.creditHooks && job.orgId && !byo) {
             try {
-              await this.creditHooks.release(
-                job.orgId,
-                job.workspaceId,
-                job.occurrenceId,
-              );
+              await this.creditHooks.release(job.orgId, job.workspaceId, job.occurrenceId);
             } catch {
               // The hold expiry sweep will release it.
             }
@@ -3597,11 +3576,7 @@ export class CloudService {
           machine.alwaysOn !== true
         ) {
           try {
-            await this.creditHooks.release(
-              job.orgId,
-              job.workspaceId,
-              job.occurrenceId,
-            );
+            await this.creditHooks.release(job.orgId, job.workspaceId, job.occurrenceId);
           } catch {
             // The expiry sweep will release it.
           }
@@ -3821,13 +3796,7 @@ export class CloudService {
         updatedAtMs: now,
       };
       await this.store.ensureMachine(run);
-      await this.startMachineUsage(
-        run.accountId,
-        run.machineId,
-        now,
-        run.orgId,
-        run.workspaceId,
-      );
+      await this.startMachineUsage(run.accountId, run.machineId, now, run.orgId, run.workspaceId);
       return run;
     } catch (error) {
       if (created) {
@@ -3851,13 +3820,9 @@ export class CloudService {
     machine: CloudMachine,
     settlement?: EphemeralSettlement,
   ): Promise<void> {
-    const startedAt =
-      machine.lastWakeAtMs > 0 ? machine.lastWakeAtMs : machine.createdAtMs;
+    const startedAt = machine.lastWakeAtMs > 0 ? machine.lastWakeAtMs : machine.createdAtMs;
     const readyAt = machine.readyAtMs > 0 ? machine.readyAtMs : startedAt;
-    const finishedAt = Math.max(
-      startedAt,
-      settlement?.finishedAtMs ?? this.now(),
-    );
+    const finishedAt = Math.max(startedAt, settlement?.finishedAtMs ?? this.now());
     if (machine.executionMode !== "ephemeral" || !machine.providerMachineId) {
       await this.closeMachineUsage(machine, this.now());
       await this.store.deleteMachine(machine.accountId, machine.machineId);
@@ -3878,22 +3843,11 @@ export class CloudService {
     }
     const destroyedAt = this.now();
     await this.closeMachineUsage(machine, destroyedAt);
-    if (
-      settlement &&
-      this.creditHooks &&
-      settlement.orgId &&
-      machine.provider !== "byo"
-    ) {
+    if (settlement && this.creditHooks && settlement.orgId && machine.provider !== "byo") {
       const bootSeconds = Math.max(0, Math.floor((readyAt - startedAt) / 1000));
       const activeSeconds = Math.max(0, Math.floor((finishedAt - readyAt) / 1000));
-      const teardownSeconds = Math.max(
-        0,
-        Math.floor((destroyedAt - finishedAt) / 1000),
-      );
-      const billedSeconds = Math.max(
-        0,
-        Math.ceil((destroyedAt - startedAt) / 1000),
-      );
+      const teardownSeconds = Math.max(0, Math.floor((destroyedAt - finishedAt) / 1000));
+      const billedSeconds = Math.max(0, Math.ceil((destroyedAt - startedAt) / 1000));
       try {
         await this.creditHooks.settle(
           settlement.orgId,
@@ -3992,21 +3946,3 @@ function monthStart(nowMs: number): number {
   const date = new Date(nowMs);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

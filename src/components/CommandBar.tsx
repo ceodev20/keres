@@ -55,10 +55,28 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         run: () => navigate("/profiles"),
       },
       {
+        id: "nav-tasks",
+        label: "Go to Tasks",
+        icon: LayoutGrid,
+        run: () => navigate("/agents"),
+      },
+      {
+        id: "nav-cloud",
+        label: "Go to Cloud",
+        icon: LayoutGrid,
+        run: () => navigate("/cloud"),
+      },
+      {
         id: "nav-files",
         label: "Go to Files",
         icon: FolderOpen,
         run: () => navigate("/files"),
+      },
+      {
+        id: "nav-backups",
+        label: "Go to Backups",
+        icon: LayoutGrid,
+        run: () => navigate("/backups"),
       },
       ...(developerMode
         ? [
@@ -78,7 +96,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       },
       {
         id: "nav-browsers",
-        label: "Manage browsers",
+        label: "Go to Browser engines",
         icon: LayoutGrid,
         run: () => navigate("/browsers"),
       },

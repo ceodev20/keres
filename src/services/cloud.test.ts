@@ -36,11 +36,7 @@ vi.mock("./task", () => ({
   pauseSchedule: mocks.pauseSchedule,
 }));
 
-import {
-  copyTaskToCloud,
-  moveScheduleToCloudAndStart,
-  startCloudScheduleOnServer,
-} from "./cloud";
+import { copyTaskToCloud, moveScheduleToCloudAndStart, startCloudScheduleOnServer } from "./cloud";
 
 function task(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   return {

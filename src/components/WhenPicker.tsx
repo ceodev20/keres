@@ -377,11 +377,7 @@ export function WhenPicker({
       ) : null}
 
       {hint ? (
-        <p
-          className="mt-2 text-xs text-warning"
-          role="alert"
-          data-testid={`${testIdPrefix}-hint`}
-        >
+        <p className="mt-2 text-xs text-warning" role="alert" data-testid={`${testIdPrefix}-hint`}>
           {hint}
         </p>
       ) : null}

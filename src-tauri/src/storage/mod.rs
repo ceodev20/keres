@@ -127,6 +127,9 @@ pub struct StoragePaths {
     pub log_dir: PathBuf,
     pub temp_dir: PathBuf,
     pub runtime_dir: PathBuf,
+    /// Shared machine-level tools directory (lazy-downloaded FFmpeg, ADR-099).
+    /// Like browser runtimes it is global, not repeated per workspace.
+    pub tools_dir: PathBuf,
     pub profiles_dir: PathBuf,
     pub agents_dir: PathBuf,
     pub tasks_dir: PathBuf,
@@ -252,6 +255,7 @@ impl StoragePaths {
         temp_dir: PathBuf,
     ) -> Self {
         let runtime_dir = data_dir.join("runtimes");
+        let tools_dir = data_dir.join("tools");
         let profiles_dir = data_dir.join("profiles");
         let agents_dir = data_dir.join("agents");
         let tasks_dir = data_dir.join("tasks");
@@ -271,6 +275,7 @@ impl StoragePaths {
             log_dir,
             temp_dir,
             runtime_dir,
+            tools_dir,
             profiles_dir,
             agents_dir,
             tasks_dir,
@@ -301,6 +306,7 @@ impl StoragePaths {
         // Engines and sidecars are shared across workspaces; they are not
         // repeated per tenant.
         paths.runtime_dir = app_data_dir.join("runtimes");
+        paths.tools_dir = app_data_dir.join("tools");
         paths
     }
 
@@ -313,6 +319,7 @@ impl StoragePaths {
             &self.cache_dir,
             &self.log_dir,
             &self.runtime_dir,
+            &self.tools_dir,
             &self.profiles_dir,
             &self.agents_dir,
             &self.tasks_dir,
@@ -340,6 +347,7 @@ impl StoragePaths {
             ("logs", &self.log_dir),
             ("temp", &self.temp_dir),
             ("runtimes", &self.runtime_dir),
+            ("tools", &self.tools_dir),
             ("profiles", &self.profiles_dir),
             ("agents", &self.agents_dir),
             ("tasks", &self.tasks_dir),
@@ -411,6 +419,8 @@ mod tests {
         assert!(paths.profiles_dir.starts_with(&paths.workspace_dir));
         assert!(paths.tasks_dir.starts_with(&paths.workspace_dir));
         assert_eq!(paths.runtime_dir, base.path().join("app").join("runtimes"));
+        // Shared machine-level tools (lazy FFmpeg) are global, not per workspace.
+        assert_eq!(paths.tools_dir, base.path().join("app").join("tools"));
     }
 
     #[test]
@@ -422,6 +432,7 @@ mod tests {
             &paths.cache_dir,
             &paths.log_dir,
             &paths.runtime_dir,
+            &paths.tools_dir,
             &paths.profiles_dir,
             &paths.config_dir,
             &paths.recordings_dir,

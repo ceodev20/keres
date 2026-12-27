@@ -109,6 +109,8 @@ import { PLAN_CLOUD_FILES_BYTES } from "./cloud/packs.js";
 import {
   addOrgCredits,
   AdminConfigError,
+  applySmtpToSupabaseAuth,
+  audit,
   deleteAiProvider,
   discoverAiModels,
   deleteVault,
@@ -129,11 +131,15 @@ import {
   reorderAiProviders,
   saveAiProvider,
   setAiRoute,
+  smtpStatus,
   testAiProvider,
   testAiProviderTools,
   testVault,
   vaultCatalog,
 } from "./admin-console.js";
+import { handleLeadCreate, leadStoreFor, MemoryLeadStore, type LeadStore } from "./leads.js";
+import { sendTestLeadAlert } from "./email.js";
+import { handleAuthSendEmailHook } from "./auth_email.js";
 
 // --- minimal fixed-window rate limiting (per isolate) -----------------------
 
@@ -216,6 +222,7 @@ export function createApp(deps?: {
   integrationsFetch?: typeof fetch;
   triggerStore?: TriggerStore;
   triggersFetch?: typeof fetch;
+  leadStore?: LeadStore;
   cloudEntitlement?: (
     env: Env,
     accountId: string,
@@ -390,6 +397,8 @@ export function createApp(deps?: {
   const memoryTriggers = new MemoryTriggerStore();
   const triggerStoreFor = (env: Env): TriggerStore =>
     deps?.triggerStore ?? (configured(env) ? new SupabaseTriggerStore(env) : memoryTriggers);
+  const memoryLeads = new MemoryLeadStore();
+  const leadsFor = (env: Env): LeadStore => deps?.leadStore ?? leadStoreFor(env, memoryLeads);
   const cloudFor = (env: Env): CloudService | null => {
     const service = deps?.cloud ?? productionCloudService(env);
     if (!service) return null;
@@ -1516,6 +1525,15 @@ export function createApp(deps?: {
           proDeviceCap: "unlimited",
         });
       }
+      if (req.method === "POST" && path === "/v1/leads") {
+        if (!rateLimit("leads", 12, 60_000)) {
+          return fail("LEAD_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+        }
+        return handleLeadCreate(req, env, leadsFor(env), now);
+      }
+      if (req.method === "POST" && path === "/v1/auth/send-email") {
+        return handleAuthSendEmailHook(req, env);
+      }
       if (req.method === "POST" && path === "/v1/auth/sign-in") return handleSignIn(req, env);
       if (req.method === "GET" && path === "/v1/auth/poll") return handlePoll(req, env);
       if (req.method === "GET" && path === "/v1/auth/callback") {
@@ -1832,6 +1850,75 @@ export function createApp(deps?: {
         }
       }
 
+      if (path === "/v1/admin/email/status" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        return json(await smtpStatus(env));
+      }
+
+      if (path === "/v1/admin/email/apply" && req.method === "POST") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        try {
+          return json(await applySmtpToSupabaseAuth(env));
+        } catch (error) {
+          if (error instanceof AdminConfigError) {
+            return fail(error.code, error.message, error.status);
+          }
+          return fail("SMTP_APPLY_FAILED", "Could not apply the SMTP settings.", 500);
+        }
+      }
+
+      if (path === "/v1/admin/email/test" && req.method === "POST") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        const result = await sendTestLeadAlert(env);
+        await audit(env, {
+          action: "email.test",
+          target: "lead-alert",
+          detail: { ok: result.ok },
+        });
+        return json(
+          { ok: result.ok, message: result.ok ? "Test alert sent." : result.error },
+          result.ok ? 200 : 502,
+        );
+      }
+
+      if (path === "/v1/admin/leads" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        const params = new URL(req.url).searchParams;
+        return json({
+          leads: await leadsFor(env).list({
+            search: params.get("search") ?? "",
+            status: params.get("status") ?? "",
+            limit: Number(params.get("limit")) || 100,
+          }),
+        });
+      }
+
+      {
+        const leadMatch = /^\/v1\/admin\/leads\/([^/]+)\/?$/.exec(path);
+        if (leadMatch && req.method === "PATCH") {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const requestId = decodeURIComponent(leadMatch[1]);
+          const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+          const status = body.status;
+          if (status !== "new" && status !== "contacted" && status !== "closed") {
+            return fail("LEAD_INVALID_STATUS", "Status must be new, contacted, or closed.", 400);
+          }
+          const updated = await leadsFor(env).update(requestId, { status });
+          if (!updated) return fail("LEAD_NOT_FOUND", "Build request not found.", 404);
+          await audit(env, {
+            action: "lead.status",
+            target: requestId,
+            detail: { status },
+          });
+          return json({ ok: true, requestId, status });
+        }
+      }
+
       if (path === "/v1/admin/vault/catalog" && req.method === "GET") {
         const denied = adminGate(req, env);
         if (denied) return denied;
@@ -2078,9 +2165,7 @@ export function createApp(deps?: {
                 workspaceId: access.workspace.workspaceId,
               };
             },
-            waitUntil: executionCtx
-              ? (task) => executionCtx.waitUntil(task)
-              : undefined,
+            waitUntil: executionCtx ? (task) => executionCtx.waitUntil(task) : undefined,
             now,
           },
           req,

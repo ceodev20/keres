@@ -77,11 +77,7 @@ function wantsReadResult(prompt: string): boolean {
   );
 }
 
-function suggestResultVariable(
-  prompt: string,
-  variableNames: string[],
-  nextSeq: number,
-): string {
+function suggestResultVariable(prompt: string, variableNames: string[], nextSeq: number): string {
   const candidates: Array<[RegExp, string]> = [
     [/verification\s+link|confirm(?:ation)?\s+link|\blink\b/i, "verification_link"],
     [/\bemail\s+address\b|\bemail\b|\be-mail\b/i, "email"],
@@ -96,8 +92,7 @@ function suggestResultVariable(
     [/\bmessage\b|\bnote\b|\bemail\s+body\b/i, "message"],
   ];
   const existing = new Set(variableNames.map((name) => name.toLowerCase()));
-  const preferred =
-    candidates.find(([pattern]) => pattern.test(prompt))?.[1] ?? `smart_${nextSeq}`;
+  const preferred = candidates.find(([pattern]) => pattern.test(prompt))?.[1] ?? `smart_${nextSeq}`;
   let name = preferred;
   let suffix = 2;
   while (existing.has(name.toLowerCase())) {
@@ -230,7 +225,9 @@ async function saveRecipe(
 function looksLikePlaceholder(text: string): boolean {
   const value = text.trim().toLowerCase();
   if (!value) return true;
-  if (["the final value", "final value", "value", "actual value", "example value"].includes(value)) {
+  if (
+    ["the final value", "final value", "value", "actual value", "example value"].includes(value)
+  ) {
     return true;
   }
   return /^\{\s*"[^"]+"\s*:\s*"the final value"\s*\}$/.test(text.trim());
@@ -259,8 +256,13 @@ async function runJudgment(
     pageId: request.pageId,
     allowDestructive: false,
   });
-  if (looksLikePlaceholder(retry.output) && !Object.values(retry.vars).some((value) => !looksLikePlaceholder(value))) {
-    throw new Error("AI returned an example placeholder instead of a result. Refine the request and try again.");
+  if (
+    looksLikePlaceholder(retry.output) &&
+    !Object.values(retry.vars).some((value) => !looksLikePlaceholder(value))
+  ) {
+    throw new Error(
+      "AI returned an example placeholder instead of a result. Refine the request and try again.",
+    );
   }
   return retry;
 }

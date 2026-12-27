@@ -432,12 +432,14 @@ impl RecordingRunner {
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         let workflow = self.workflows.load(workflow_id)?;
+        let authority = workflow.authority.clone();
         self.run_human_recording(
             self.workflow_as_recording(workflow),
             profile_override,
             agent_id,
             &std::collections::HashMap::new(),
             None,
+            authority,
         )
     }
 
@@ -450,12 +452,14 @@ impl RecordingRunner {
         target: Option<&crate::tasks::model::ReplayTarget>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         let workflow = self.workflows.load(workflow_id)?;
+        let authority = workflow.authority.clone();
         self.run_human_recording(
             self.workflow_as_recording(workflow),
             profile_override,
             agent_id,
             vars,
             target,
+            authority,
         )
     }
 
@@ -477,9 +481,11 @@ impl RecordingRunner {
             agent_id,
             &std::collections::HashMap::new(),
             None,
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_human_recording(
         &self,
         recording: crate::human::recording::HumanRecording,
@@ -487,6 +493,7 @@ impl RecordingRunner {
         agent_id: Option<&str>,
         seed_vars: &std::collections::HashMap<String, String>,
         target: Option<&crate::tasks::model::ReplayTarget>,
+        authority: Option<crate::workflows::authority::WorkflowAuthority>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         if recording.steps.is_empty() {
             return Err(KeresError::task_validation_failed(&[
@@ -512,6 +519,7 @@ impl RecordingRunner {
         let profile_owned = profile_override.map(str::to_string);
         let seed_owned = seed_vars.clone();
         let target_owned = target.cloned();
+        let authority_owned = authority.clone();
         let finished = Arc::clone(&self.finished);
         let active = Arc::clone(&self.active);
         let worker_execution_id = execution_id.clone();
@@ -530,6 +538,7 @@ impl RecordingRunner {
                         Some(worker_agent_id.as_str()),
                         &seed_owned,
                         target_owned.as_ref(),
+                        authority_owned,
                     )
                     .unwrap_or_else(|error| {
                         failed_human_replay_record(
@@ -574,7 +583,20 @@ impl RecordingRunner {
         agent_id: Option<&str>,
         seed_vars: &std::collections::HashMap<String, String>,
         target: Option<&crate::tasks::model::ReplayTarget>,
+        authority: Option<crate::workflows::authority::WorkflowAuthority>,
     ) -> Result<ExecutionRecord, KeresError> {
+        if let Some(authority) = authority.as_ref() {
+            let allow_ai = authority.allow_generative_ai;
+            authority
+                .check_steps(&recording.steps, allow_ai)
+                .map_err(|message| {
+                    KeresError::new(
+                        "TASK_AUTHORITY_DENIED",
+                        crate::errors::ErrorCategory::Security,
+                        message,
+                    )
+                })?;
+        }
         let needs_browser =
             crate::human::recording::recording_requires_live_page(&recording, &|id| {
                 self.human.load(id).ok()
@@ -588,6 +610,7 @@ impl RecordingRunner {
                 recording,
                 agent_id,
                 seed_vars,
+                authority,
             );
         }
         let target_skip_first = target.map(|item| item.skip_first_step).unwrap_or(false);
@@ -671,6 +694,22 @@ impl RecordingRunner {
         // stay out because they can carry prompts, answers, and page
         // snippets, which must never land in persisted history (§22).
         // Capped so a chatty run cannot grow the task store unboundedly.
+        if let Some(authority) = authority.as_ref() {
+            let session_profile = self
+                .sessions
+                .get_session(&session_id)
+                .ok()
+                .and_then(|session| session.profile_id);
+            if let Some(profile) = session_profile.as_deref().filter(|p| !p.trim().is_empty()) {
+                authority.check_profile(profile).map_err(|message| {
+                    KeresError::new(
+                        "TASK_AUTHORITY_DENIED",
+                        crate::errors::ErrorCategory::Security,
+                        message,
+                    )
+                })?;
+            }
+        }
         let run_log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log_sink = std::sync::Arc::clone(&run_log);
         let progress: crate::human::playback::PlaybackProgressSink =
@@ -693,6 +732,7 @@ impl RecordingRunner {
             // dispatcher.
             human_wait_secs: 120,
             alert_sink: self.alerts.clone(),
+            authority: authority.clone(),
         };
         let mut seeded_vars = seed_vars.clone();
         if target_skip_first {
@@ -856,6 +896,7 @@ impl RecordingRunner {
         recording: crate::human::recording::HumanRecording,
         agent_id: Option<&str>,
         seed_vars: &std::collections::HashMap<String, String>,
+        authority: Option<crate::workflows::authority::WorkflowAuthority>,
     ) -> Result<ExecutionRecord, KeresError> {
         let run_log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log_sink = std::sync::Arc::clone(&run_log);
@@ -875,6 +916,7 @@ impl RecordingRunner {
             progress: Some(progress),
             human_wait_secs: 0,
             alert_sink: self.alerts.clone(),
+            authority,
         };
         let outcome = crate::human::playback::playback_recording_with_ai(
             &recording,
@@ -1012,7 +1054,14 @@ impl TaskRunner for RecordingRunner {
                 );
             }
             let recording = self.human.load(recording_id)?;
-            return self.run_human_recording(recording, profile_override, agent_id, vars, target);
+            return self.run_human_recording(
+                recording,
+                profile_override,
+                agent_id,
+                vars,
+                target,
+                None,
+            );
         }
         let recording = self.recordings.load(recording_id)?;
         // Early dispatch-time check with the task's own taxonomy; the runtime

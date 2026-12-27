@@ -171,9 +171,7 @@ describe("AgentDetail", () => {
     expect(screen.getByTestId("delete-run-exec_1")).toBeInTheDocument();
     expect(screen.getByTestId("clear-history")).toBeInTheDocument();
     // Primary run line shows token usage only; provider estimates stay in details.
-    expect(
-      screen.getByText((content) => content.includes("1.5k tok")),
-    ).toBeInTheDocument();
+    expect(screen.getByText((content) => content.includes("1.5k tok"))).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("delete-run-exec_1"));
     fireEvent.click(screen.getByRole("button", { name: "Delete run" }));

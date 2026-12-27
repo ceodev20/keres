@@ -14,27 +14,45 @@ const ENV: Env = {
 };
 
 async function sign(body: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
   return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 describe("billing catalog", () => {
   it("has one clear plan and pack model", () => {
-    expect(CATALOG.map((p) => p.sku)).toEqual(["plan_free","plan_plus","plan_pro","pack_10k","addon_always_on"]);
+    expect(CATALOG.map((p) => p.sku)).toEqual([
+      "plan_free",
+      "plan_plus",
+      "plan_pro",
+      "pack_10k",
+      "addon_always_on",
+    ]);
     expect(productFor("plan_plus").credits).toBe(10000);
     expect(productFor("plan_pro").credits).toBe(50000);
     expect(productFor("pack_10k").credits).toBe(10000);
-    expect(CATALOG.some((p) => p.sku === ("pack_60k" as never) || p.sku === ("pack_150k" as never))).toBe(false);
+    expect(
+      CATALOG.some((p) => p.sku === ("pack_60k" as never) || p.sku === ("pack_150k" as never)),
+    ).toBe(false);
   });
 });
 
 describe("freemius adapter", () => {
   it("verifies the x-signature over the raw body", async () => {
-    const body = "{\"ok\":true}";
+    const body = '{"ok":true}';
     const sig = await sign(body, "secret");
-    await expect(freemiusProvider.verify(body, new Headers({ "x-signature": sig }), "secret")).resolves.toBe(true);
-    await expect(freemiusProvider.verify(body, new Headers({ "x-signature": sig }), "wrong")).resolves.toBe(false);
+    await expect(
+      freemiusProvider.verify(body, new Headers({ "x-signature": sig }), "secret"),
+    ).resolves.toBe(true);
+    await expect(
+      freemiusProvider.verify(body, new Headers({ "x-signature": sig }), "wrong"),
+    ).resolves.toBe(false);
   });
 
   it("reports sandbox readiness and fails closed without keys", async () => {
@@ -75,8 +93,13 @@ describe("freemius adapter", () => {
 
   it("builds a hosted checkout URL from internal SKU mapping", async () => {
     const result = await freemiusProvider.checkout(ENV, {
-      sku: "pack_10k", quantity: 2, accountId: "a", orgId: "o", email: null,
-      successUrl: "https://app/success", cancelUrl: "https://app/cancel",
+      sku: "pack_10k",
+      quantity: 2,
+      accountId: "a",
+      orgId: "o",
+      email: null,
+      successUrl: "https://app/success",
+      cancelUrl: "https://app/cancel",
     });
     expect(result.url).toContain("product/43355/plan/201");
     expect(result.url).toContain("billing_cycle=lifetime");
@@ -84,16 +107,32 @@ describe("freemius adapter", () => {
   });
 
   it("normalizes pack and subscription events", () => {
-    const pack = freemiusProvider.parse(ENV, JSON.stringify({
-      type: "payment.created",
-      objects: { user: { email: "dev@example.com" }, payment: { id: 9, plan_id: 201, quantity: 1 } },
-    }));
+    const pack = freemiusProvider.parse(
+      ENV,
+      JSON.stringify({
+        type: "payment.created",
+        objects: {
+          user: { email: "dev@example.com" },
+          payment: { id: 9, plan_id: 201, quantity: 1 },
+        },
+      }),
+    );
     expect(pack[0]).toMatchObject({ type: "credits.purchased", sku: "pack_10k", providerRef: "9" });
 
-    const sub = freemiusProvider.parse(ENV, JSON.stringify({
-      type: "subscription.created",
-      objects: { user: { email: "dev@example.com" }, subscription: { id: 7, plan_id: 101, next_payment: "2030-01-01" } },
-    }));
-    expect(sub[0]).toMatchObject({ type: "subscription.activated", sku: "plan_pro", providerRef: "7" });
+    const sub = freemiusProvider.parse(
+      ENV,
+      JSON.stringify({
+        type: "subscription.created",
+        objects: {
+          user: { email: "dev@example.com" },
+          subscription: { id: 7, plan_id: 101, next_payment: "2030-01-01" },
+        },
+      }),
+    );
+    expect(sub[0]).toMatchObject({
+      type: "subscription.activated",
+      sku: "plan_pro",
+      providerRef: "7",
+    });
   });
 });

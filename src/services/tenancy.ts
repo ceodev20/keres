@@ -145,10 +145,7 @@ export async function revokeClientKey(
   await invoke("tenancy_client_key_revoke", { orgId, workspaceId, keyId });
 }
 
-export async function listClientSeats(
-  orgId: string,
-  workspaceId: string,
-): Promise<ClientSeat[]> {
+export async function listClientSeats(orgId: string, workspaceId: string): Promise<ClientSeat[]> {
   const result = await invoke<{ seats: ClientSeat[] }>("tenancy_client_seats_list", {
     orgId,
     workspaceId,

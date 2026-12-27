@@ -68,10 +68,9 @@ export function CloudStats({
   const next = [...(status.schedules ?? [])]
     .filter((schedule) => schedule.state === "queued")
     .sort((a, b) => a.runAtMs - b.runAtMs)[0];
-  const activeJobs =
-    status.jobs.filter(
-      (job) => job.state === "queued" || job.state === "claimed" || job.state === "running",
-    ).length;
+  const activeJobs = status.jobs.filter(
+    (job) => job.state === "queued" || job.state === "claimed" || job.state === "running",
+  ).length;
   const machine = status.machines[0];
 
   return (

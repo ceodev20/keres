@@ -65,9 +65,15 @@ function PlanUpgradeCard({
       <div className="plan-option-head">
         <div className="inline">
           <p className="plan-option-name">{item.name}</p>
-          <span className={`badge ${isPro ? "blue" : "green"}`}>{isPro ? "Best for teams" : "Most popular"}</span>
+          <span className={`badge ${isPro ? "blue" : "green"}`}>
+            {isPro ? "Best for teams" : "Most popular"}
+          </span>
         </div>
-        {isPro ? <Crown size={18} color="var(--brand-strong)" /> : <Sparkles size={18} color="var(--brand-strong)" />}
+        {isPro ? (
+          <Crown size={18} color="var(--brand-strong)" />
+        ) : (
+          <Sparkles size={18} color="var(--brand-strong)" />
+        )}
       </div>
       <p className="plan-price">
         ${(item.priceCents / 100).toFixed(0)}
@@ -115,9 +121,10 @@ export function MobileSettings() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushTestBusy, setPushTestBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
-  const [serverPush, setServerPush] = useState<{ active: number; lastSeenAt: string | null } | null>(
-    null,
-  );
+  const [serverPush, setServerPush] = useState<{
+    active: number;
+    lastSeenAt: string | null;
+  } | null>(null);
   const [installable, setInstallable] = useState(canInstall());
   const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
     const stored = localStorage.getItem("keres.pwa.theme");
@@ -146,7 +153,10 @@ export function MobileSettings() {
   };
 
   useEffect(() => {
-    void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
+    void api
+      .billingCatalog()
+      .then((value) => setCatalog(value.products))
+      .catch(() => undefined);
   }, []);
 
   const orgId = current?.orgId;
@@ -166,7 +176,10 @@ export function MobileSettings() {
     const refresh = () => {
       void refreshSession();
       void refreshWorkspace();
-      void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
+      void api
+        .billingCatalog()
+        .then((value) => setCatalog(value.products))
+        .catch(() => undefined);
       if (orgId) {
         void api
           .orgCredits(orgId)
@@ -340,7 +353,9 @@ export function MobileSettings() {
               ? "Usage balance for cloud runs, managed AI and app actions."
               : "Usage balance for cloud runs, managed AI and app actions."}
           </p>
-          {planName === "Pro" ? <p className="plan-included">Includes 1 Always-On workspace</p> : null}
+          {planName === "Pro" ? (
+            <p className="plan-included">Includes 1 Always-On workspace</p>
+          ) : null}
           {planName === "Plus" ? (
             <p className="plan-summary-copy">Always-On workspace add-on is $19/mo.</p>
           ) : null}
@@ -359,7 +374,12 @@ export function MobileSettings() {
             </div>
             <div style={{ display: "grid", gap: 12 }}>
               {planUpgrades.map((item) => (
-                <PlanUpgradeCard key={item.sku} item={item} buying={buying} onBuy={(sku) => void buy(sku)} />
+                <PlanUpgradeCard
+                  key={item.sku}
+                  item={item}
+                  buying={buying}
+                  onBuy={(sku) => void buy(sku)}
+                />
               ))}
             </div>
           </>
@@ -386,7 +406,11 @@ export function MobileSettings() {
                   data-testid={`pwa-buy-${item.sku}`}
                 >
                   <span>{planSku === "plan_pro" ? "Add another Always-On" : "Buy Always-On"}</span>
-                  <span>{buying === item.sku ? "Opening..." : `${(item.priceCents / 100).toFixed(0)}/mo`}</span>
+                  <span>
+                    {buying === item.sku
+                      ? "Opening..."
+                      : `${(item.priceCents / 100).toFixed(0)}/mo`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -415,7 +439,9 @@ export function MobileSettings() {
                   data-testid={`pwa-buy-${item.sku}`}
                 >
                   <span>Buy {item.credits.toLocaleString()} credits</span>
-                  <span>{buying === item.sku ? "Opening..." : `${(item.priceCents / 100).toFixed(0)}`}</span>
+                  <span>
+                    {buying === item.sku ? "Opening..." : `${(item.priceCents / 100).toFixed(0)}`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -564,8 +590,8 @@ export function MobileSettings() {
           ) : null}
           {push === "on" && serverPush?.active === 0 ? (
             <div className="notice warn" style={{ marginTop: 10 }}>
-              This device has browser permission, but the server has no active registration.
-              Send a test to repair it.
+              This device has browser permission, but the server has no active registration. Send a
+              test to repair it.
             </div>
           ) : null}
           <div className="inline" style={{ marginTop: 10, gap: 8, flexWrap: "wrap" }}>

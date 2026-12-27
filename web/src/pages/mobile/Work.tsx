@@ -14,7 +14,14 @@ import type { CloudJob, CloudStatus, CloudTask } from "../../lib/types";
 type Tab = "tasks" | "schedules" | "runs";
 
 const LIVE_STATES = ["queued", "claimed", "running", "waking"];
-const TERMINAL_STATES = ["completed", "failed", "cancelled", "missed", "needs_login", "needs_unlock"];
+const TERMINAL_STATES = [
+  "completed",
+  "failed",
+  "cancelled",
+  "missed",
+  "needs_login",
+  "needs_unlock",
+];
 
 export function MobileWork() {
   const { session } = useSession();
@@ -55,7 +62,10 @@ export function MobileWork() {
       return;
     }
     if (!quiet) setLoading(true);
-    const [cloud, catalog] = await Promise.allSettled([api.cloudStatus(current?.workspaceId), api.tasks()]);
+    const [cloud, catalog] = await Promise.allSettled([
+      api.cloudStatus(current?.workspaceId),
+      api.tasks(),
+    ]);
     if (cloud.status === "fulfilled") setStatus(cloud.value);
     if (catalog.status === "fulfilled") setTasks(catalog.value.tasks);
     setLoading(false);
@@ -149,13 +159,20 @@ export function MobileWork() {
   };
 
   const deleteJob = async (job: CloudJob) => {
-    if (!window.confirm(`Delete this run${job.failureContext?.screenshotPath ? " and its screenshot" : ""}?`)) return;
+    if (
+      !window.confirm(
+        `Delete this run${job.failureContext?.screenshotPath ? " and its screenshot" : ""}?`,
+      )
+    )
+      return;
     setDeletingJob(job.jobId);
     setActionError("");
     try {
       await api.deleteJob(job.jobId, current?.workspaceId);
       setStatus((previous) =>
-        previous ? { ...previous, jobs: previous.jobs.filter((item) => item.jobId !== job.jobId) } : previous,
+        previous
+          ? { ...previous, jobs: previous.jobs.filter((item) => item.jobId !== job.jobId) }
+          : previous,
       );
       setNotice("Run deleted.");
     } catch (err) {
@@ -168,7 +185,12 @@ export function MobileWork() {
   const clearAll = async () => {
     const terminal = (status?.jobs ?? []).filter((job) => TERMINAL_STATES.includes(job.state));
     if (terminal.length === 0) return;
-    if (!window.confirm(`Clear ${terminal.length} finished run${terminal.length === 1 ? "" : "s"} and their screenshots?`)) return;
+    if (
+      !window.confirm(
+        `Clear ${terminal.length} finished run${terminal.length === 1 ? "" : "s"} and their screenshots?`,
+      )
+    )
+      return;
     setClearing(true);
     setActionError("");
     try {
@@ -187,14 +209,24 @@ export function MobileWork() {
       <>
         <div>
           <p className="kicker">Work</p>
-          <h1 className="mobile-title" style={{ marginTop: 5 }}>Tasks &amp; schedules</h1>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>
+            Tasks &amp; schedules
+          </h1>
           <p className="mobile-sub">Cloud tasks, schedules and runs live here.</p>
         </div>
         <section className="mobile-section">
           <div className="mobile-card plan-locked-card">
             <h3>Cloud work is part of Plus and Pro</h3>
-            <p>Upgrade to run tasks in Cloud, create schedules and see run history from this device.</p>
-            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+            <p>
+              Upgrade to run tasks in Cloud, create schedules and see run history from this device.
+            </p>
+            <Link
+              className="btn primary sm"
+              to="/mobile/settings"
+              style={{ marginTop: 8, justifySelf: "start" }}
+            >
+              See plans
+            </Link>
           </div>
         </section>
       </>
@@ -209,8 +241,12 @@ export function MobileWork() {
       <div className="inline" style={{ justifyContent: "space-between" }}>
         <div>
           <p className="kicker">Work</p>
-          <h1 className="mobile-title" style={{ marginTop: 5 }}>Tasks &amp; schedules</h1>
-          <p className="mobile-sub">{current?.name ?? "Default workspace"} - Cloud work in one place.</p>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>
+            Tasks &amp; schedules
+          </h1>
+          <p className="mobile-sub">
+            {current?.name ?? "Default workspace"} - Cloud work in one place.
+          </p>
         </div>
         <button className="btn ghost icon" onClick={() => void load()} aria-label="Refresh work">
           <RefreshCw size={16} />
@@ -219,7 +255,11 @@ export function MobileWork() {
 
       <div className="seg" style={{ marginTop: 16, gridTemplateColumns: "1fr 1fr 1fr" }}>
         {(["tasks", "schedules", "runs"] as Tab[]).map((value) => (
-          <button key={value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>
+          <button
+            key={value}
+            className={tab === value ? "active" : ""}
+            onClick={() => setTab(value)}
+          >
             {value === "tasks" ? "Tasks" : value === "schedules" ? "Schedules" : "Runs"}
           </button>
         ))}
@@ -252,10 +292,17 @@ export function MobileWork() {
           tasks.length === 0 ? (
             <div className="mobile-card">
               <div className="empty">
-                <div className="icon"><Cloud size={20} /></div>
+                <div className="icon">
+                  <Cloud size={20} />
+                </div>
                 <h3>No tasks in Cloud yet</h3>
-                <p>On your computer, choose a task and select "Run in Cloud". It appears here automatically.</p>
-                <Link className="btn secondary sm" to="/mobile/work?tab=schedules">Open schedules</Link>
+                <p>
+                  On your computer, choose a task and select "Run in Cloud". It appears here
+                  automatically.
+                </p>
+                <Link className="btn secondary sm" to="/mobile/work?tab=schedules">
+                  Open schedules
+                </Link>
               </div>
             </div>
           ) : (
@@ -267,8 +314,17 @@ export function MobileWork() {
                   <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
                     Runs in {current?.name ?? "this workspace"}
                   </p>
-                  <button className="btn primary sm" style={{ marginTop: 12 }} disabled={busy === task.taskId} onClick={() => void run(task)}>
-                    {busy === task.taskId ? <Loader2 size={14} className="spin" /> : <Play size={14} />}{" "}
+                  <button
+                    className="btn primary sm"
+                    style={{ marginTop: 12 }}
+                    disabled={busy === task.taskId}
+                    onClick={() => void run(task)}
+                  >
+                    {busy === task.taskId ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <Play size={14} />
+                    )}{" "}
                     {busy === task.taskId ? "Starting..." : "Run now"}
                   </button>
                 </div>
@@ -280,9 +336,15 @@ export function MobileWork() {
         ) : (
           <div className="list">
             <div className="inline" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-              <p className="label" style={{ margin: 0 }}>{jobs.length} run{jobs.length === 1 ? "" : "s"}</p>
+              <p className="label" style={{ margin: 0 }}>
+                {jobs.length} run{jobs.length === 1 ? "" : "s"}
+              </p>
               {terminalJobs.length > 0 ? (
-                <button className="btn ghost sm" disabled={clearing} onClick={() => void clearAll()}>
+                <button
+                  className="btn ghost sm"
+                  disabled={clearing}
+                  onClick={() => void clearAll()}
+                >
                   {clearing ? <Loader2 size={13} className="spin" /> : <Trash2 size={13} />}{" "}
                   {clearing ? "Clearing..." : "Clear all"}
                 </button>
@@ -291,7 +353,9 @@ export function MobileWork() {
             {jobs.length === 0 ? (
               <div className="mobile-card">
                 <div className="empty">
-                  <div className="icon"><Cloud size={20} /></div>
+                  <div className="icon">
+                    <Cloud size={20} />
+                  </div>
                   <h3>No cloud runs yet</h3>
                   <p>Run a task and its live status appears here.</p>
                 </div>
@@ -320,7 +384,16 @@ export function MobileWork() {
                     <div className="inline" style={{ justifyContent: "space-between" }}>
                       <p className="badge">{job.state}</p>
                       <div className="inline">
-                        <span className="badge">{minutes(Math.max(0, Math.round(((job.finishedAtMs ?? Date.now()) - job.createdAtMs) / 60000)))}</span>
+                        <span className="badge">
+                          {minutes(
+                            Math.max(
+                              0,
+                              Math.round(
+                                ((job.finishedAtMs ?? Date.now()) - job.createdAtMs) / 60000,
+                              ),
+                            ),
+                          )}
+                        </span>
                         {terminal ? (
                           <button
                             type="button"
@@ -378,12 +451,22 @@ export function MobileWork() {
                         />
                       </button>
                     ) : null}
-                    {job.summary ? <p style={{ marginTop: 6, color: "var(--muted)", fontSize: 12 }}>{job.summary}</p> : null}
+                    {job.summary ? (
+                      <p style={{ marginTop: 6, color: "var(--muted)", fontSize: 12 }}>
+                        {job.summary}
+                      </p>
+                    ) : null}
                     {job.errorCode ? (
-                      <p style={{ marginTop: 4, color: "var(--red)", fontSize: 11 }}>Details: {job.errorCode}</p>
+                      <p style={{ marginTop: 4, color: "var(--red)", fontSize: 11 }}>
+                        Details: {job.errorCode}
+                      </p>
                     ) : null}
                     {recoveryHref ? (
-                      <Link className="btn secondary sm" to={recoveryHref} style={{ marginTop: 10 }}>
+                      <Link
+                        className="btn secondary sm"
+                        to={recoveryHref}
+                        style={{ marginTop: 10 }}
+                      >
                         Open page to fix
                       </Link>
                     ) : null}
@@ -393,7 +476,9 @@ export function MobileWork() {
                         className="btn ghost sm"
                         style={{ marginTop: 8, marginLeft: recoveryHref ? 8 : 0 }}
                         disabled={rerunningJob === job.jobId}
-                        onClick={() => void rerunJob(job.jobId, job.taskId, job.taskName || job.taskId)}
+                        onClick={() =>
+                          void rerunJob(job.jobId, job.taskId, job.taskName || job.taskId)
+                        }
                       >
                         {rerunningJob === job.jobId ? (
                           <Loader2 size={13} className="spin" />
@@ -426,7 +511,9 @@ export function MobileWork() {
           </div>
         )}
       </section>
-      {viewer ? <ImageViewer src={viewer.src} alt={viewer.alt} onClose={() => setViewer(null)} /> : null}
+      {viewer ? (
+        <ImageViewer src={viewer.src} alt={viewer.alt} onClose={() => setViewer(null)} />
+      ) : null}
     </>
   );
 }

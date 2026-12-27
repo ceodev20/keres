@@ -211,6 +211,12 @@ pub struct McpSettings {
     pub enabled: bool,
     pub port: u16,
     pub default_preset: McpAccessPreset,
+    /// Separate user grant (ADR-100): lets connected agents create/edit
+    /// workflows, capture sessions, tasks, schedules, watches and workspace
+    /// files through MCP. Off by default; read-only workflow discovery stays
+    /// available without it.
+    #[serde(default)]
+    pub workflow_authoring: bool,
 }
 
 impl Default for McpSettings {
@@ -219,6 +225,7 @@ impl Default for McpSettings {
             enabled: true,
             port: MCP_DEFAULT_PORT,
             default_preset: McpAccessPreset::default(),
+            workflow_authoring: false,
         }
     }
 }

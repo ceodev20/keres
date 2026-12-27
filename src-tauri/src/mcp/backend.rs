@@ -7,6 +7,8 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use crate::automation::capabilities::AutomationCapabilities;
 use crate::automation::model::{ActionResult, AutomationRequest};
 use crate::errors::KeresError;
@@ -73,6 +75,20 @@ pub trait ToolBackend: Send + Sync {
         &self,
         session_id: &str,
     ) -> Result<AutomationCapabilities, KeresError>;
+
+    /// Whether the user enabled the ADR-100 workflow authoring grant.
+    fn workflow_authoring_enabled(&self) -> bool {
+        false
+    }
+
+    /// Dispatches one workflow authoring/capture/task/watch/file method to the
+    /// shared authoring service. MCP handlers are thin adapters; tests and
+    /// contexts without a workspace get an honest unavailable error.
+    fn authoring_call(&self, _method: &str, _params: Value) -> Result<Value, KeresError> {
+        Err(KeresError::internal(
+            "workflow authoring is not available in this context",
+        ))
+    }
 }
 
 /// Production backend over the real Keres managers.
@@ -301,5 +317,19 @@ impl ToolBackend for WorkspaceToolBackend {
         session_id: &str,
     ) -> Result<AutomationCapabilities, KeresError> {
         self.current().automation_capabilities(session_id)
+    }
+
+    fn workflow_authoring_enabled(&self) -> bool {
+        let workspace = self.workspaces.active();
+        workspace
+            .config
+            .read()
+            .map(|config| config.mcp.workflow_authoring)
+            .unwrap_or(false)
+    }
+
+    fn authoring_call(&self, method: &str, params: Value) -> Result<Value, KeresError> {
+        let workspace = self.workspaces.active();
+        workspace.authoring.dispatch(method, params)
     }
 }

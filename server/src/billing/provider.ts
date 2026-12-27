@@ -64,9 +64,9 @@ export function billingConfigStatus(env: Env): {
     productConfigured: Boolean(env.FREEMIUS_PRODUCT_ID),
     plansConfigured: Boolean(
       env.FREEMIUS_PLAN_PLUS_ID &&
-        env.FREEMIUS_PLAN_PRO_ID &&
-        env.FREEMIUS_PACK_10K_ID &&
-        env.FREEMIUS_ADDON_ALWAYS_ON_ID,
+      env.FREEMIUS_PLAN_PRO_ID &&
+      env.FREEMIUS_PACK_10K_ID &&
+      env.FREEMIUS_ADDON_ALWAYS_ON_ID,
     ),
     secretConfigured: Boolean(env.FREEMIUS_SECRET_KEY),
     publicKeyConfigured: Boolean(env.FREEMIUS_PUBLIC_KEY),
@@ -160,9 +160,24 @@ export const freemiusProvider: BillingProvider = {
       type?: string;
       objects?: {
         user?: { email?: string };
-        payment?: { id?: string | number; plan_id?: string | number; quantity?: number; type?: string };
-        subscription?: { id?: string | number; plan_id?: string | number; next_payment?: string; renewal_date?: string };
-        license?: { id?: string | number; plan_id?: string | number; quota?: number; expiration?: string };
+        payment?: {
+          id?: string | number;
+          plan_id?: string | number;
+          quantity?: number;
+          type?: string;
+        };
+        subscription?: {
+          id?: string | number;
+          plan_id?: string | number;
+          next_payment?: string;
+          renewal_date?: string;
+        };
+        license?: {
+          id?: string | number;
+          plan_id?: string | number;
+          quota?: number;
+          expiration?: string;
+        };
       };
       metadata?: { account_id?: string };
     };
@@ -180,7 +195,10 @@ export const freemiusProvider: BillingProvider = {
       Number(payload.objects?.license?.quota ?? payload.objects?.payment?.quantity) || 1,
     );
     const providerRef = String(
-      payload.objects?.payment?.id ?? payload.objects?.subscription?.id ?? payload.objects?.license?.id ?? "",
+      payload.objects?.payment?.id ??
+        payload.objects?.subscription?.id ??
+        payload.objects?.license?.id ??
+        "",
     );
     const periodEndMs = Date.parse(
       payload.objects?.subscription?.next_payment ??

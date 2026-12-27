@@ -74,24 +74,17 @@ async function createKey(
   account = "owner_1",
 ) {
   const res = await h.call(
-    new Request(
-      `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/access-keys`,
-      {
-        method: "POST",
-        headers: h.as(account),
-        body: JSON.stringify({ label: "Client A ops", role }),
-      },
-    ),
+    new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/access-keys`, {
+      method: "POST",
+      headers: h.as(account),
+      body: JSON.stringify({ label: "Client A ops", role }),
+    }),
   );
   expect(res.status).toBe(201);
   return body<{ keyId: string; code: string }>(res);
 }
 
-async function exchange(
-  h: ReturnType<typeof harness>,
-  code: string,
-  deviceId = "device_1",
-) {
+async function exchange(h: ReturnType<typeof harness>, code: string, deviceId = "device_1") {
   return h.call(
     new Request("https://backend/v1/client/auth/key", {
       method: "POST",
@@ -107,14 +100,11 @@ async function sendMessage(
   title = "Welcome",
 ) {
   return h.call(
-    new Request(
-      `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/messages`,
-      {
-        method: "POST",
-        headers: h.as("owner_1"),
-        body: JSON.stringify({ title, body: "Your workspace is ready." }),
-      },
-    ),
+    new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/messages`, {
+      method: "POST",
+      headers: h.as("owner_1"),
+      body: JSON.stringify({ title, body: "Your workspace is ready." }),
+    }),
   );
 }
 
@@ -219,7 +209,11 @@ describe("client seat setup and sessions", () => {
       new Request("https://backend/v1/client/seat/passkey", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ seatId: data.seatId, setupToken: "nope", passkey: "long-enough-passkey" }),
+        body: JSON.stringify({
+          seatId: data.seatId,
+          setupToken: "nope",
+          passkey: "long-enough-passkey",
+        }),
       }),
     );
     expect(wrong.status).toBe(403);
@@ -343,7 +337,10 @@ describe("client seat setup and sessions", () => {
 });
 
 describe("agency messages and workspace pause", () => {
-  async function activeSeat(h: ReturnType<typeof harness>, ids: { orgId: string; workspaceId: string }) {
+  async function activeSeat(
+    h: ReturnType<typeof harness>,
+    ids: { orgId: string; workspaceId: string },
+  ) {
     const key = await createKey(h, ids);
     const exchanged = await exchange(h, key.code);
     const data = await body<{ seatId: string; setupToken: string }>(exchanged);
@@ -378,18 +375,17 @@ describe("agency messages and workspace pause", () => {
     expect(inboxBody.messages[0].read).toBe(false);
 
     const read = await h.call(
-      new Request(
-        `https://backend/v1/client/messages/${inboxBody.messages[0].messageId}/read`,
-        { method: "POST", headers: { cookie: seat.cookie } },
-      ),
+      new Request(`https://backend/v1/client/messages/${inboxBody.messages[0].messageId}/read`, {
+        method: "POST",
+        headers: { cookie: seat.cookie },
+      }),
     );
     expect(read.status).toBe(200);
 
     const ownerView = await h.call(
-      new Request(
-        `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/messages`,
-        { headers: h.as("owner_1") },
-      ),
+      new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}/messages`, {
+        headers: h.as("owner_1"),
+      }),
     );
     const ownerBody = await body<{ messages: Array<{ read: number; delivered: number }> }>(
       ownerView,

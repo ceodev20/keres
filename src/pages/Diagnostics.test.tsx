@@ -671,11 +671,11 @@ describe("Diagnostics", () => {
     renderPage();
     const section = await screen.findByTestId("security-counters");
     expect(section).toHaveTextContent("AI access — rejected connections");
-    expect(section).toHaveTextContent("Developer access — rejected connections");
+    expect(section).not.toHaveTextContent("Developer access");
     expect(section).toHaveTextContent("Permission denials");
     await waitFor(() => expect(screen.getByTestId("security-mcp-auth")).toHaveTextContent("3"));
     expect(screen.getByTestId("security-denials")).toHaveTextContent("1");
     // Nonzero counts are visually flagged; the healthy zero is not.
-    expect(screen.getByTestId("security-gateway-auth")).toHaveTextContent("0");
+    expect(screen.queryByTestId("security-gateway-auth")).toBeNull();
   });
 });

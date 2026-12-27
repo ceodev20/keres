@@ -63,6 +63,7 @@ fn replay_run_options(
             // for a human to solve it instead of failing the workflow.
             human_wait_secs: 600,
             alert_sink: None,
+            authority: None,
         },
     )
 }
@@ -313,6 +314,7 @@ pub async fn human_script_verify(
         // The saved-files sandbox — the same tree the Files page browses, so
         // a file a script writes is a file the user can open.
         let files_root = storage.ai_files_dir.clone();
+        let media = script_media_runtime(&storage);
         let sender = script_composio_sender(&composio);
         let browser = session_id.as_ref().and_then(|session_id| {
             let page_id = page_id.clone().or_else(|| {
@@ -329,6 +331,7 @@ pub async fn human_script_verify(
         });
         let mut ctx = crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0))
             .with_composio(sender)
+            .with_media(media)
             .with_dry_run();
         if let Some(browser) = browser {
             ctx = ctx.with_browser(browser);
@@ -571,6 +574,13 @@ fn script_composio_sender(
     })
 }
 
+fn script_media_runtime(storage: &crate::storage::StoragePaths) -> Arc<crate::media::MediaRuntime> {
+    Arc::new(crate::media::MediaRuntime::new(
+        storage.tools_dir.clone(),
+        storage.temp_dir.clone(),
+    ))
+}
+
 /// Turns the user's plain English into a WORKING script internally:
 /// generate ? parse ? execute against the provided run variables ?
 /// feed any failure back to the model for repair (up to
@@ -649,6 +659,7 @@ pub async fn human_script_generate(
     let live_browser = request.live_browser;
     tauri::async_runtime::spawn_blocking(move || {
         use std::collections::BTreeMap;
+        let media = script_media_runtime(&storage);
         let candidates = crate::human::playback::ai_provider_candidates(
             &provider_status,
             request.provider.as_deref(),
@@ -989,6 +1000,7 @@ pub async fn human_script_generate(
                     );
                     if !action || live_browser {
                         let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
+                            .with_media(Arc::clone(&media))
                             .with_dry_run()
                             .with_browser(browser.clone());
                         if live_browser {
@@ -1180,6 +1192,7 @@ pub async fn human_script_generate(
                 let sender = script_composio_sender(&composio);
                 let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
                     .with_composio(sender)
+                    .with_media(Arc::clone(&media))
                     .with_dry_run();
                 if let Some(browser) = browser.clone() {
                     proof = proof.with_browser(browser);
@@ -1300,6 +1313,7 @@ pub async fn human_script_generate(
                 })
         {
             let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
+                .with_media(Arc::clone(&media))
                 .with_dry_run();
             if let Some(browser) = browser.clone() {
                 proof = proof.with_browser(browser);

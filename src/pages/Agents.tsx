@@ -38,7 +38,9 @@ export function Agents() {
   const [newTaskScheduled, setNewTaskScheduled] = useState(false);
 
   const localTasks = tasks.filter((task) => task.executionTarget !== "cloud");
-  const scheduledCount = tasks.filter((task) => task.schedule != null && task.executionTarget !== "cloud").length;
+  const scheduledCount = tasks.filter(
+    (task) => task.schedule != null && task.executionTarget !== "cloud",
+  ).length;
 
   useEffect(() => {
     void loadAgents();
@@ -145,4 +147,3 @@ export function Agents() {
     </div>
   );
 }
-

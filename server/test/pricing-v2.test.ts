@@ -105,9 +105,7 @@ describe("restricted lots", () => {
     });
     await h.service.topUp("org_1", 1_000, "paid:seed");
 
-    await h.service.chargeUsage("org_1", "ws_1", "compute:1", [
-      { kind: "compute", quantity: 60 },
-    ]);
+    await h.service.chargeUsage("org_1", "ws_1", "compute:1", [{ kind: "compute", quantity: 60 }]);
     let lots = await h.service.listLots("org_1");
     expect(freeAiRemaining(lots, h.now())).toBe(2_000);
     expect(lots.find((lot) => lot.sourceKind === "admin")?.creditsRemaining).toBe(999);

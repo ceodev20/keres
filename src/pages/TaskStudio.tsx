@@ -44,6 +44,8 @@ import { useRecorderSession } from "../hooks/useRecorderSession";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
 import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
+import { useAuthoringBridge } from "../stores/authoringBridgeStore";
+import { controlAuthoringCapture, updateAuthoringDraft } from "../services/authoring";
 import { useProfileStore } from "../stores/profileStore";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useTaskStore } from "../stores/taskStore";
@@ -180,15 +182,60 @@ export function TaskStudio() {
   useEffect(() => {
     setWatchAfterCreate(Boolean(draft.watchDraft));
   }, [draft.watchDraft]);
-  const {
-    sessionId,
-    pageId,
-    loading: sessionLoading,
-  } = useRecorderSession(captureMode ? captureProfileId : null);
-  const {
-    sessionId: authorSessionId,
-    pageId: authorPageId,
-  } = useRecorderSession(showRouter || showAlert ? draft.profileId : null);
+  const externalCapture = useAuthoringBridge((state) =>
+    state.capture?.status === "capturing" || state.capture?.status === "paused"
+      ? state.capture
+      : null,
+  );
+  const externalDraftId = useAuthoringBridge((state) => state.activeDraftId);
+  const externalOwnerKind = useAuthoringBridge((state) => state.draft?.owner?.kind ?? null);
+  const lastAuthoringEvent = useAuthoringBridge((state) => state.lastEvent);
+  const recorderSession = useRecorderSession(
+    externalCapture ? null : captureMode ? captureProfileId : null,
+  );
+  const sessionId = externalCapture?.sessionId ?? recorderSession.sessionId;
+  const pageId = externalCapture?.pageId ?? recorderSession.pageId;
+  const sessionLoading = recorderSession.loading;
+  const syncedDraftRef = useRef("");
+  useEffect(() => {
+    if (!externalCapture) return;
+    if (externalCapture.profileId) {
+      setCaptureProfileId(externalCapture.profileId);
+      draft.setProfile(externalCapture.profileId);
+    }
+    setCaptureStartUrl(externalCapture.startUrl ?? null);
+    setCaptureMode(true);
+  }, [
+    externalDraftId,
+    externalCapture?.profileId,
+    externalCapture?.sessionId,
+    externalCapture?.pageId,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (lastAuthoringEvent === "capture_stopped") {
+      setCaptureMode(false);
+      setCaptureStartUrl(null);
+    }
+  }, [lastAuthoringEvent]);
+  useEffect(() => {
+    if (!externalDraftId || externalOwnerKind !== "mcp") return;
+    const key = JSON.stringify({ name: draft.name, steps: draft.steps });
+    if (key === syncedDraftRef.current) return;
+    const timer = window.setTimeout(() => {
+      syncedDraftRef.current = key;
+      const state = useAuthoringBridge.getState();
+      void updateAuthoringDraft(externalDraftId, state.draft?.revision ?? null, {
+        name: draft.name,
+        steps: draft.steps,
+      }).catch(() => {
+        /* stale revision or read-only draft: the next event refreshes the view */
+      });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [draft.name, draft.steps, externalDraftId, externalOwnerKind]);
+  const { sessionId: authorSessionId, pageId: authorPageId } = useRecorderSession(
+    showRouter || showAlert ? draft.profileId : null,
+  );
   const captureProfile = profiles.find((profile) => profile.id === captureProfileId) ?? null;
 
   useEffect(() => {
@@ -245,8 +292,7 @@ export function TaskStudio() {
         if (!workflow) throw new Error("This task has no workflow steps.");
         const steps = workflow.steps as unknown as typeof draft.steps;
         const name = workflow.name || task.name;
-        const profileId =
-          workflow.defaultProfileId ?? task.watches?.[0]?.profileId ?? "";
+        const profileId = workflow.defaultProfileId ?? task.watches?.[0]?.profileId ?? "";
         if (cancelled) return;
         draft.setProfile(profileId || null);
         draft.setName(name);
@@ -257,9 +303,7 @@ export function TaskStudio() {
             setTriggerFields(triggers.flatMap((trigger) => trigger.sampleFields).slice(0, 60)),
           )
           .catch(() => setTriggerFields([]));
-        setSavedSnapshot(
-          JSON.stringify({ name, profileId: profileId || null, steps }),
-        );
+        setSavedSnapshot(JSON.stringify({ name, profileId: profileId || null, steps }));
         setMode("studio");
       } catch (cause) {
         if (!cancelled) {
@@ -276,10 +320,7 @@ export function TaskStudio() {
   }, [taskId]);
 
   const hasDraft = draft.steps.length > 0;
-  const needsBrowser = useMemo(
-    () => stepsNeedBrowser(draft.steps as HumanStep[]),
-    [draft.steps],
-  );
+  const needsBrowser = useMemo(() => stepsNeedBrowser(draft.steps as HumanStep[]), [draft.steps]);
   const liveTask = useTaskStore((state) =>
     studioTask ? state.tasks.find((task) => task.id === studioTask.id) : undefined,
   );
@@ -298,9 +339,11 @@ export function TaskStudio() {
     [draft.steps],
   );
   const liveStatus = liveTask?.status;
-  const taskRunning = runningTask || ["queued", "running", "retrying", "cancelling"].includes(
-    liveStatus ?? studioTask?.status ?? "",
-  );
+  const taskRunning =
+    runningTask ||
+    ["queued", "running", "retrying", "cancelling"].includes(
+      liveStatus ?? studioTask?.status ?? "",
+    );
 
   useEffect(() => {
     if (!studioTask?.workflowId || !liveStatus || !isTerminalStatus(liveStatus)) return;
@@ -427,7 +470,9 @@ export function TaskStudio() {
     const first = unresolvedVariables[0];
     return `Step ${first?.seq ?? "?"} needs ${names
       .map((name) => `{{${name}}}`)
-      .join(", ")}, but no earlier step produces them. Add a Smart step before that step to generate these values.`;
+      .join(
+        ", ",
+      )}, but no earlier step produces them. Add a Smart step before that step to generate these values.`;
   }
 
   async function runDraft() {
@@ -595,10 +640,7 @@ export function TaskStudio() {
     if (!studioTask?.workflowId || !promotionPreview || applyingPromotion) return;
     setApplyingPromotion(true);
     try {
-      const saved = await applyWorkflowPromotion(
-        studioTask.workflowId,
-        promotionPreview.stepSeq,
-      );
+      const saved = await applyWorkflowPromotion(studioTask.workflowId, promotionPreview.stepSeq);
       const updated = await updateTask(studioTask.id, {
         name: studioTask.name,
         description: studioTask.description,
@@ -648,7 +690,7 @@ export function TaskStudio() {
     try {
       const task = await createAlertOnlyWatchTask({
         profileId: draft.profileId,
-        label: (draft.name.trim() || "this page"),
+        label: draft.name.trim() || "this page",
         watch: { ...watch, watcherId: `watch_${Date.now()}` },
       });
       draft.clear();
@@ -677,7 +719,9 @@ export function TaskStudio() {
         goal: workflow.goal,
       });
       if (!task) {
-        throw new Error(useTaskStore.getState().error ?? "The workflow imported, but no task was created.");
+        throw new Error(
+          useTaskStore.getState().error ?? "The workflow imported, but no task was created.",
+        );
       }
       toast("success", `Imported "${workflow.name}" as a task.`);
       navigate(`/tasks/${task.id}/studio`);
@@ -702,7 +746,9 @@ export function TaskStudio() {
           Tasks
         </Link>
         <div className="flex items-center gap-2">
-          <span className="hidden text-xs text-faint sm:inline">Everything stays on this machine.</span>
+          <span className="hidden text-xs text-faint sm:inline">
+            Everything stays on this machine.
+          </span>
           <Button
             size="sm"
             variant="secondary"
@@ -736,9 +782,7 @@ export function TaskStudio() {
             <span>Created {formatCreated(studioTask.createdAtMs)}</span>
             <span>Revision {studioTask.workflowRevision ?? 1}</span>
             {liveTask ? (
-              <span className="capitalize">
-                {liveTask.status.replace(/_/g, " ")}
-              </span>
+              <span className="capitalize">{liveTask.status.replace(/_/g, " ")}</span>
             ) : null}
           </p>
         ) : null}
@@ -766,8 +810,8 @@ export function TaskStudio() {
                 Build with AI
               </span>
               <span className="mt-1.5 block text-xs leading-relaxed text-muted">
-                Describe it. Keres plans the steps and creates a task you can review and run
-                in Studio.
+                Describe it. Keres plans the steps and creates a task you can review and run in
+                Studio.
               </span>
             </button>
             <button
@@ -908,9 +952,19 @@ export function TaskStudio() {
           profileId={captureProfileId}
           sessionId={sessionId}
           pageId={pageId}
+          suppressCapture={externalCapture?.driver === "agent"}
+          onPauseChange={(paused) => {
+            if (!externalDraftId || !externalCapture) return;
+            void controlAuthoringCapture(externalDraftId, paused ? "pause" : "resume").catch(
+              () => undefined,
+            );
+          }}
           onSaved={() => undefined}
           onClose={finishCapture}
           onStopped={() => {
+            if (externalDraftId && externalCapture) {
+              void controlAuthoringCapture(externalDraftId, "stop").catch(() => undefined);
+            }
             setCaptureMode(false);
             setCaptureStartUrl(null);
           }}
@@ -968,8 +1022,8 @@ export function TaskStudio() {
 
             {studioTask && aiSteps.length > 0 && !isTerminalStatus(liveTask?.status ?? "ready") ? (
               <p className="rounded-lg border border-brand-500/25 bg-brand-500/5 px-3 py-2 text-xs text-muted">
-                Run this task once to validate it. AI steps keep using AI until you choose
-                Make deterministic after a successful run.
+                Run this task once to validate it. AI steps keep using AI until you choose Make
+                deterministic after a successful run.
               </p>
             ) : null}
 
@@ -987,8 +1041,8 @@ export function TaskStudio() {
                   ) : null}
                 </div>
                 <p className="text-[11px] text-muted">
-                  AI steps are not changed automatically. After a successful run, review the
-                  actions Keres proved and make a step deterministic only when it is safe.
+                  AI steps are not changed automatically. After a successful run, review the actions
+                  Keres proved and make a step deterministic only when it is safe.
                 </p>
                 {liveStatus === "failed" && promotions.length > 0 ? (
                   <p className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-[11px] text-warning-strong">
@@ -998,9 +1052,7 @@ export function TaskStudio() {
                 ) : null}
                 <ul className="space-y-2">
                   {aiSteps.map((step) => {
-                    const candidate = promotions.find(
-                      (item) => item.stepSeq === step.seq,
-                    );
+                    const candidate = promotions.find((item) => item.stepSeq === step.seq);
                     return (
                       <li
                         key={step.seq}
@@ -1196,9 +1248,7 @@ export function TaskStudio() {
                   />
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-text">Watch this page</p>
-                    <p className="truncate text-[11px] text-muted">
-                      New items in the watched area
-                    </p>
+                    <p className="truncate text-[11px] text-muted">New items in the watched area</p>
                   </div>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
@@ -1245,11 +1295,7 @@ export function TaskStudio() {
                     ) : null}
                     <Button
                       onClick={() => void runTask()}
-                      disabled={
-                        creating ||
-                        taskRunning ||
-                        (needsBrowser && !draft.profileId)
-                      }
+                      disabled={creating || taskRunning || (needsBrowser && !draft.profileId)}
                       data-testid="task-studio-run-task"
                     >
                       {taskRunning ? (
@@ -1257,11 +1303,7 @@ export function TaskStudio() {
                       ) : (
                         <Play size={14} aria-hidden="true" />
                       )}
-                      {taskRunning
-                        ? "Running..."
-                        : isDirty
-                          ? "Save & run"
-                          : "Run task"}
+                      {taskRunning ? "Running..." : isDirty ? "Save & run" : "Run task"}
                     </Button>
                   </>
                 ) : (

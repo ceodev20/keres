@@ -158,7 +158,7 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent live".to_string(),
             ..Default::default()
-            })
+        })
         .expect("profile created");
 
     // Provider manager with the scripted mock injected (tests only).
@@ -404,7 +404,7 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Replay live".to_string(),
             ..Default::default()
-            })
+        })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -641,7 +641,7 @@ fn recording_replay_flows_generated_values_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Replay flow live".to_string(),
             ..Default::default()
-            })
+        })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -1028,7 +1028,7 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent memory live".to_string(),
             ..Default::default()
-            })
+        })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -1329,7 +1329,7 @@ fn agent_approval_flow_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent approval live".to_string(),
             ..Default::default()
-            })
+        })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(

@@ -19,7 +19,7 @@ pause must not spend credits or silently duplicate work on resume.
    {
      "mode": "always | scheduled | paused",
      "timezone": "IANA",
-     "windows": [{ "days": [1,2,3,4,5], "startMinute": 1080, "endMinute": 480 }],
+     "windows": [{ "days": [1, 2, 3, 4, 5], "startMinute": 1080, "endMinute": 480 }],
      "pauseClientAccess": false,
      "pauseExecution": false,
      "pausedUntilMs": 0,

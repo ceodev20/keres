@@ -6,13 +6,7 @@ import type { Env } from "./types.js";
 import type { Membership, Workspace } from "./tenancy/model.js";
 
 export type AnnouncementPriority = "low" | "normal" | "high";
-export type AudienceKind =
-  | "all"
-  | "agencies"
-  | "client_seats"
-  | "orgs"
-  | "workspaces"
-  | "seats";
+export type AudienceKind = "all" | "agencies" | "client_seats" | "orgs" | "workspaces" | "seats";
 
 export interface Announcement {
   announcementId: string;
@@ -38,10 +32,7 @@ export interface AnnouncementStore {
     subjectId: string,
     nowMs: number,
   ): Promise<void>;
-  readsFor(
-    subjectType: "account" | "client_seat",
-    subjectId: string,
-  ): Promise<Set<string>>;
+  readsFor(subjectType: "account" | "client_seat", subjectId: string): Promise<Set<string>>;
 }
 
 const AUDIENCE_KINDS: AudienceKind[] = [
@@ -96,7 +87,8 @@ export function sanitizeAnnouncement(input: {
   const audienceKind = (AUDIENCE_KINDS as string[]).includes(String(input.audienceKind))
     ? (input.audienceKind as AudienceKind)
     : "all";
-  const broad = audienceKind === "all" || audienceKind === "agencies" || audienceKind === "client_seats";
+  const broad =
+    audienceKind === "all" || audienceKind === "agencies" || audienceKind === "client_seats";
   if (broad && input.confirmBroadAudience !== true) {
     return {
       ok: false,
@@ -126,10 +118,7 @@ export function sanitizeAnnouncement(input: {
   }
   const days = Math.max(
     1,
-    Math.min(
-      90,
-      Number.isFinite(Number(input.ttlDays)) ? Math.floor(Number(input.ttlDays)) : 30,
-    ),
+    Math.min(90, Number.isFinite(Number(input.ttlDays)) ? Math.floor(Number(input.ttlDays)) : 30),
   );
   return {
     ok: true,
@@ -219,9 +208,7 @@ export class MemoryAnnouncementStore implements AnnouncementStore {
   }
 
   async listLive(nowMs: number): Promise<Announcement[]> {
-    return this.items
-      .filter((item) => !item.archivedAtMs && item.expiresAtMs > nowMs)
-      .map(clone);
+    return this.items.filter((item) => !item.archivedAtMs && item.expiresAtMs > nowMs).map(clone);
   }
   async create(item: Announcement): Promise<void> {
     this.items.unshift(clone(item));
@@ -243,10 +230,7 @@ export class MemoryAnnouncementStore implements AnnouncementStore {
     set.add(announcementId);
     this.reads.set(key, set);
   }
-  async readsFor(
-    subjectType: "account" | "client_seat",
-    subjectId: string,
-  ): Promise<Set<string>> {
+  async readsFor(subjectType: "account" | "client_seat", subjectId: string): Promise<Set<string>> {
     return new Set(this.reads.get(this.readKey(subjectType, subjectId)) ?? []);
   }
 }
@@ -369,10 +353,7 @@ export class SupabaseAnnouncementStore implements AnnouncementStore {
     );
   }
 
-  async readsFor(
-    subjectType: "account" | "client_seat",
-    subjectId: string,
-  ): Promise<Set<string>> {
+  async readsFor(subjectType: "account" | "client_seat", subjectId: string): Promise<Set<string>> {
     const res = await this.request(
       `/keres_announcement_receipts?subject_type=eq.${encodeURIComponent(subjectType)}` +
         `&subject_id=eq.${encodeURIComponent(subjectId)}&select=announcement_id`,

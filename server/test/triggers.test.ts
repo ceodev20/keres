@@ -117,6 +117,26 @@ describe("custom webhook trigger flow", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("captures draft samples even when Cloud is not configured", async () => {
+    const store = new MemoryTriggerStore();
+    const token = randomToken(16);
+    await store.create(customTrigger({ publicTokenHash: await sha256Hex(token) }));
+    const service = new TriggerService(store, null, env, () => 1_800_000_000_000);
+    const result = await service.ingestCustom(
+      token,
+      JSON.stringify({ id: "evt-no-cloud", sender: { email: "ada@example.com" } }),
+      new Headers(),
+      "https://api.keresruntime.com",
+    );
+    expect(result).toEqual({ ok: true, status: "sample" });
+    const sample = await service.sample("acct_1", "trg_custom");
+    expect(sample.state).toBe("ready");
+    expect(sample.fields.some((field) => field.token === "trigger.sender.email")).toBe(true);
+    const saved = await store.getById("trg_custom");
+    expect(saved?.lastEventAtMs).toBe(1_800_000_000_000);
+    expect(saved?.samplePayload).toMatchObject({ sender: { email: "ada@example.com" } });
+  });
+
   it("ignores paused webhooks", async () => {
     const store = new MemoryTriggerStore();
     const { cloud, calls } = fakeCloud();

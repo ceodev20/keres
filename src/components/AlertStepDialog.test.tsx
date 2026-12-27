@@ -15,14 +15,7 @@ vi.mock("../stores/integrationStore", () => ({
 describe("AlertStepDialog", () => {
   it("adds a Keres alert with the typed message", () => {
     const onAdd = vi.fn();
-    render(
-      <AlertStepDialog
-        open
-        onClose={vi.fn()}
-        onAdd={onAdd}
-        variables={["invoice_id"]}
-      />,
-    );
+    render(<AlertStepDialog open onClose={vi.fn()} onAdd={onAdd} variables={["invoice_id"]} />);
     fireEvent.change(screen.getByTestId("alert-step-message"), {
       target: { value: "Invoice {{invoice_id}} processed" },
     });

@@ -310,8 +310,8 @@ impl ToolBackend for GatewayFakeBackend {
             data_dir: String::new(),
             created_at_ms: 0,
             updated_at_ms: 0,
-                chromium_browser: String::new(),
-            };
+            chromium_browser: String::new(),
+        };
         self.profiles
             .lock()
             .expect("profiles poisoned")

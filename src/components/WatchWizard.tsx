@@ -47,10 +47,22 @@ function makeWatch(
 }
 
 const WATCH_TOKENS = [
-  { label: "New item text", token: "{{event_text}}", description: "The text inside the new row, comment, card, or item." },
+  {
+    label: "New item text",
+    token: "{{event_text}}",
+    description: "The text inside the new row, comment, card, or item.",
+  },
   { label: "Link", token: "{{event_href}}", description: "The new item's link, when it has one." },
-  { label: "Page title", token: "{{event_title}}", description: "The browser tab title when the change was detected." },
-  { label: "When", token: "{{event_time}}", description: "The local date and time Keres detected the change." },
+  {
+    label: "Page title",
+    token: "{{event_title}}",
+    description: "The browser tab title when the change was detected.",
+  },
+  {
+    label: "When",
+    token: "{{event_time}}",
+    description: "The local date and time Keres detected the change.",
+  },
 ] as const;
 
 export function WatchWizard({
@@ -117,7 +129,10 @@ export function WatchWizard({
   }, [open, loadProfiles, loadTasks]);
 
   const availableTasks = useMemo(
-    () => tasks.filter((task) => task.executionTarget !== "cloud" && (task.workflowId || task.recordingId)),
+    () =>
+      tasks.filter(
+        (task) => task.executionTarget !== "cloud" && (task.workflowId || task.recordingId),
+      ),
     [tasks],
   );
   const selectedTask = availableTasks.find((task) => task.id === taskId);
@@ -170,8 +185,7 @@ export function WatchWizard({
           : "Area selected. Pick another area if this is not the list.",
       );
     } catch (cause) {
-      const message =
-        toKeresError(cause).message || "Could not pick an area from the page.";
+      const message = toKeresError(cause).message || "Could not pick an area from the page.";
       setPickError(message);
       toast("error", message);
     } finally {
@@ -361,7 +375,11 @@ export function WatchWizard({
               ))}
             </Select>
           </Field>
-          <Field label="Page" htmlFor="watch-wizard-page" hint="A domain is enough — Keres adds https://.">
+          <Field
+            label="Page"
+            htmlFor="watch-wizard-page"
+            hint="A domain is enough — Keres adds https://."
+          >
             <Input
               id="watch-wizard-page"
               value={pageUrl}
@@ -372,7 +390,11 @@ export function WatchWizard({
           </Field>
         </div>
 
-        <Field label="Task name" htmlFor="watch-wizard-name" hint="This is the name shown in Tasks.">
+        <Field
+          label="Task name"
+          htmlFor="watch-wizard-name"
+          hint="This is the name shown in Tasks."
+        >
           <Input
             id="watch-wizard-name"
             value={watchName}
@@ -398,13 +420,19 @@ export function WatchWizard({
                 data-testid="watch-wizard-pick-page"
               >
                 <MousePointer2 size={12} />
-                {picking ? "Click the area in the browser..." : area ? "Pick another area" : "Pick on page"}
+                {picking
+                  ? "Click the area in the browser..."
+                  : area
+                    ? "Pick another area"
+                    : "Pick on page"}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={!profileId || !pageUrl.trim() || picking}
-                onClick={() => { if (commitPageUrl()) setOutlineOpen(true); }}
+                onClick={() => {
+                  if (commitPageUrl()) setOutlineOpen(true);
+                }}
                 data-testid="watch-wizard-browse"
               >
                 <Eye size={12} /> Suggested areas
@@ -520,7 +548,8 @@ export function WatchWizard({
                 </button>
               ))}
               {watchFields.map((field) => {
-                const token = field.scope === "page" ? `{{${field.name}}}` : `{{item_${field.name}}}`;
+                const token =
+                  field.scope === "page" ? `{{${field.name}}}` : `{{item_${field.name}}}`;
                 return (
                   <button
                     key={token}
@@ -601,6 +630,3 @@ export function WatchWizard({
     </Modal>
   );
 }
-
-
-

@@ -16,7 +16,10 @@ export function normalizeWatchUrl(value: string): string {
   if (trimmed.startsWith("/")) return trimmed;
   if (SCHEME_WITH_SLASHES.test(trimmed)) {
     if (/^https?:\/\//i.test(trimmed)) {
-      return trimmed.replace(/^(https?):\/\//i, (_, scheme: string) => `${scheme.toLowerCase()}://`);
+      return trimmed.replace(
+        /^(https?):\/\//i,
+        (_, scheme: string) => `${scheme.toLowerCase()}://`,
+      );
     }
     return trimmed;
   }

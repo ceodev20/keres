@@ -15,6 +15,7 @@
 //! clients work while all logic stays inside the running application).
 
 pub mod auth;
+pub mod authoring_tools;
 pub mod backend;
 pub mod http;
 pub mod preset;

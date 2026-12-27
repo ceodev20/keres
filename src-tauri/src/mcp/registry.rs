@@ -19,6 +19,8 @@ pub struct ToolContext<'a> {
     /// Stable identifier of the MCP connection (`Mcp-Session-Id`); used as the
     /// Keres session owner id.
     pub connection_id: &'a str,
+    /// MCP client name from `initialize` (e.g. "Claude Code"), when provided.
+    pub client_label: &'a str,
     pub preset: McpAccessPreset,
     /// Pre-allocated action id for this tool call's primary operation. The
     /// first executed operation consumes it; the server registers it against

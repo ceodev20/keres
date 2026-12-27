@@ -69,13 +69,10 @@ async function main() {
     await page.goto(url, { waitUntil: "domcontentloaded" });
 
     const run = async (name) =>
-      page.evaluate(
-        (key) => {
-          const source = window.__KERES_DYNAMIC_SCRIPTS[key];
-          return JSON.parse(eval(source));
-        },
-        name,
-      );
+      page.evaluate((key) => {
+        const source = window.__KERES_DYNAMIC_SCRIPTS[key];
+        return JSON.parse(eval(source));
+      }, name);
 
     const highlight = async (selector) => {
       return page.evaluate((sel) => {

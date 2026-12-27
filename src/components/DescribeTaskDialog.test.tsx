@@ -22,7 +22,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../stores/agentStore", () => {
   const loadProviders = vi.fn();
   const initAgentEvents = vi.fn();
-  const state = () => ({ providers: mocks.providers, providersLoaded: true, loadProviders, initAgentEvents });
+  const state = () => ({
+    providers: mocks.providers,
+    providersLoaded: true,
+    loadProviders,
+    initAgentEvents,
+  });
   const hook = (selector: (value: ReturnType<typeof state>) => unknown) => selector(state());
   hook.getState = state;
   return { useAgentStore: hook };

@@ -46,7 +46,10 @@ const SAVE_CONFIRM_TIMEOUT_MS = 330_000;
 const SAVE_CONFIRM_POLL_MS = 400;
 const PHASE_STEPS = [
   { keys: ["booting", "queued", "waking"], label: "Preparing your Cloud browser" },
-  { keys: ["bundle_installed", "bundle_downloaded", "core_ready"], label: "Loading your saved profile" },
+  {
+    keys: ["bundle_installed", "bundle_downloaded", "core_ready"],
+    label: "Loading your saved profile",
+  },
   { keys: ["browser_starting", "task_queued"], label: "Starting the browser" },
   { keys: ["browser_ready", "vnc_starting"], label: "Preparing the screen" },
   { keys: ["ready", "connected"], label: "Almost ready" },
@@ -54,9 +57,7 @@ const PHASE_STEPS = [
 
 function phaseStep(phase: string, connected: boolean): number {
   if (connected) return PHASE_STEPS.length;
-  const index = PHASE_STEPS.findIndex((step) =>
-    (step.keys as readonly string[]).includes(phase),
-  );
+  const index = PHASE_STEPS.findIndex((step) => (step.keys as readonly string[]).includes(phase));
   return index < 0 ? 0 : index;
 }
 
@@ -160,8 +161,7 @@ export function CloudRemoteLoginModal({
       if (!saved) {
         closing.current = false;
         const message =
-          failure ||
-          "Cloud did not confirm that your profile was saved. Try saving again.";
+          failure || "Cloud did not confirm that your profile was saved. Try saving again.";
         setSaveRetryAvailable(retryAvailable);
         setSaveFailed(true);
         setSaveError(message);

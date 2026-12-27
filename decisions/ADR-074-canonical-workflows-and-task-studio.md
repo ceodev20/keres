@@ -38,11 +38,11 @@ schema and no second execution engine are introduced.
   "name": "...",
   "goal": "...",
   "source": { "kind": "human|agent|template|import", "legacyRecordingId": "..." },
-  "steps": [ /* HumanStep JSON */ ],
+  "steps": [/* HumanStep JSON */],
   "settings": { "aiFixBudget": 5 },
   "requirements": { "engine": "chromium" },
   "defaultProfileId": "profile_*",
-  "warnings": []
+  "warnings": [],
 }
 ```
 

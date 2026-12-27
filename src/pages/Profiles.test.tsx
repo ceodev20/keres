@@ -39,6 +39,16 @@ const mock = vi.hoisted(() => {
     },
     engineState: {
       descriptors: {} as Record<string, { source: string }>,
+      chromiumCandidates: [
+        {
+          id: "managed",
+          label: "Keres Chromium",
+          version: "1",
+          executable: "",
+          source: "managed",
+          recommended: true,
+        },
+      ],
       loading: false,
       installing: null,
       error: null,
@@ -184,6 +194,7 @@ describe("Profiles", () => {
       expect(mock.state.create).toHaveBeenCalledWith({
         name: "Personal",
         engine: "chromium",
+        chromiumBrowser: "managed",
         environment: "standard",
         appearance: undefined,
         device: undefined,

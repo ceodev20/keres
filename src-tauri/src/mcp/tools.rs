@@ -1240,9 +1240,16 @@ struct WorkflowReplayArgs {
     variables: std::collections::HashMap<String, String>,
     #[serde(default)]
     return_variables: Vec<String>,
+    #[serde(default)]
+    allow_keres_ai: bool,
 }
 
 fn handle_workflow_list(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
+    if let Ok(value) = ctx.backend.authoring_call("workflow_list", json!({})) {
+        if value.get("workflows").is_some() {
+            return Ok(ToolCallResult::structured(&value));
+        }
+    }
     let workflows = ctx.backend.workflow_summaries().map_err(ToolError::from)?;
     Ok(ToolCallResult::structured(
         &json!({ "workflows": workflows }),
@@ -1250,8 +1257,21 @@ fn handle_workflow_list(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallR
 }
 
 fn handle_workflow_get(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let raw = args.clone();
     let args: WorkflowGetArgs = parse_args(args)?;
     require_non_empty(&args.recording_id, "recordingId")?;
+    if let Ok(value) = ctx.backend.authoring_call(
+        "workflow_get",
+        json!({ "workflowId": args.recording_id, "recordingId": args.recording_id }),
+    ) {
+        if let Some(workflow) = value.get("workflow") {
+            return Ok(ToolCallResult::structured(workflow));
+        }
+        if value.get("steps").is_some() {
+            return Ok(ToolCallResult::structured(&value));
+        }
+    }
+    let _ = raw;
     let recording = ctx
         .backend
         .workflow_recording(&args.recording_id)
@@ -1265,6 +1285,27 @@ fn handle_workflow_replay(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCall
     let args: WorkflowReplayArgs = parse_args(args)?;
     require_non_empty(&args.recording_id, "recordingId")?;
     require_non_empty(&args.session_id, "sessionId")?;
+    if ctx.backend.workflow_authoring_enabled() {
+        let value = ctx
+            .backend
+            .authoring_call(
+                "workflow_replay",
+                json!({
+                    "workflowId": args.recording_id,
+                    "recordingId": args.recording_id,
+                    "sessionId": args.session_id,
+                    "pageId": args.page_id,
+                    "variables": args.variables,
+                    "returnVariables": args.return_variables,
+                    "allowKeresAi": args.allow_keres_ai,
+                    "_connectionId": ctx.connection_id,
+                    "_clientLabel": ctx.client_label,
+                    "_preset": ctx.preset.as_str(),
+                }),
+            )
+            .map_err(ToolError::from)?;
+        return Ok(ToolCallResult::structured(&value));
+    }
     let outcome = ctx
         .backend
         .workflow_replay(WorkflowReplayRequest {
@@ -1638,7 +1679,7 @@ pub fn build_tools() -> Vec<ToolDef> {
         ),
         def(
             "workflow_replay",
-            "Replay a saved workflow inside an MCP-owned session of the SAME profile (refused otherwise). Deterministic fast replay: per-step resilience and restarts apply, but no model repair — the outcome reports failedStep+error for the agent to handle. `variables` seeds workflow inputs; only `returnVariables` names are returned. Workflows containing AI steps are refused.",
+            "Replay a saved workflow inside an MCP-owned session of the SAME profile (refused otherwise). Deterministic replay: per-step resilience, restarts and the workflow's authority envelope apply. `variables` seeds workflow inputs; only `returnVariables` names are returned. AI steps require `allowKeresAi: true`, a connected provider, and the workflow authoring grant.",
             ToolTier::Standard,
             object_schema(
                 json!({
@@ -1646,7 +1687,8 @@ pub fn build_tools() -> Vec<ToolDef> {
                     "sessionId": prop_string("MCP-owned session id from browser_open."),
                     "pageId": prop_string("Optional page id; defaults to the session's active page."),
                     "variables": json!({"type":"object","additionalProperties":{"type":"string"},"description":"Seeded workflow inputs ({{name}} references)."}),
-                    "returnVariables": json!({"type":"array","items":{"type":"string"},"description":"Produced variable names to return; everything else stays server-side."})
+                    "returnVariables": json!({"type":"array","items":{"type":"string"},"description":"Produced variable names to return; everything else stays server-side."}),
+                    "allowKeresAi": json!({"type":"boolean","description":"Allow Keres AI provider spend for AI steps in this replay."})
                 }),
                 &["recordingId", "sessionId"]
             ),
@@ -1990,6 +2032,14 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_profile_stop,
         ),
     ]
+    .into_iter()
+    .chain(crate::mcp::authoring_tools::tools())
+    .collect()
+}
+
+/// Whether an MCP tool needs the user's workflow-authoring grant (ADR-100).
+pub fn tool_requires_workflow_authoring(name: &str) -> bool {
+    crate::mcp::authoring_tools::tool_requires_workflow_authoring(name)
 }
 
 #[cfg(test)]
@@ -2008,6 +2058,7 @@ mod tests {
         ToolContext {
             backend,
             connection_id: "test-connection",
+            client_label: "test-client",
             preset: McpAccessPreset::FullyAutomate,
             action_slot: slot,
         }
@@ -2241,6 +2292,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 48);
+        assert_eq!(tiers.len(), 123);
     }
 }

@@ -208,6 +208,8 @@ pub struct PlaybackRunOptions {
     pub human_wait_secs: u64,
     /// Optional Keres alert delivery for Notify steps.
     pub alert_sink: Option<Arc<dyn crate::tasks::alert::KeresAlertSink>>,
+    /// Optional capability envelope (ADR-100) enforced before each step runs.
+    pub authority: Option<crate::workflows::authority::WorkflowAuthority>,
 }
 
 impl Default for PlaybackRunOptions {
@@ -218,6 +220,7 @@ impl Default for PlaybackRunOptions {
             progress: None,
             human_wait_secs: 0,
             alert_sink: None,
+            authority: None,
         }
     }
 }
@@ -5961,7 +5964,14 @@ fn evaluate_text(data: &serde_json::Value) -> String {
 /// include the payload so the model can reason over it without forcing the
 /// user to insert every field token manually.
 fn trigger_context_for_ai(vars: &HashMap<String, String>) -> Option<String> {
-    let sensitive = ["password", "token", "secret", "cookie", "authorization", "api_key"];
+    let sensitive = [
+        "password",
+        "token",
+        "secret",
+        "cookie",
+        "authorization",
+        "api_key",
+    ];
     let mut keys: Vec<&String> = vars
         .keys()
         .filter(|key| key.starts_with("trigger.") && key.as_str() != "trigger.raw_json")
@@ -8561,6 +8571,12 @@ pub fn execute_step(
             let files_root = storage
                 .map(|paths| paths.ai_files_dir.clone())
                 .unwrap_or_else(std::env::temp_dir);
+            let media = storage.map(|paths| {
+                std::sync::Arc::new(crate::media::MediaRuntime::new(
+                    paths.tools_dir.clone(),
+                    paths.temp_dir.clone(),
+                ))
+            });
             // Stable per step position (salt + seq): identical across
             // replays for determinism, distinct across steps so two
             // random_uuid calls do not collide.
@@ -8633,6 +8649,9 @@ pub fn execute_step(
                 if let Some(browser) = browser.clone() {
                     first_proof = first_proof.with_browser(browser);
                 }
+                if let Some(media) = media.as_ref() {
+                    first_proof = first_proof.with_media(std::sync::Arc::clone(media));
+                }
                 crate::human::script::run_script(
                     &spec.source,
                     &first_scope,
@@ -8652,6 +8671,9 @@ pub fn execute_step(
                     );
                     if let Some(browser) = browser.clone() {
                         ctx = ctx.with_browser(browser);
+                    }
+                    if let Some(media) = media.as_ref() {
+                        ctx = ctx.with_media(std::sync::Arc::clone(media));
                     }
                     let raw = crate::human::script::run_script(
                         &spec.source,
@@ -8698,6 +8720,9 @@ pub fn execute_step(
             if let Some(browser) = browser.clone() {
                 proof_ctx = proof_ctx.with_browser(browser);
             }
+            if let Some(media) = media.as_ref() {
+                proof_ctx = proof_ctx.with_media(std::sync::Arc::clone(media));
+            }
             let proof_ctx = std::sync::Arc::new(proof_ctx);
             let proof_capture = std::sync::Arc::clone(&proof_ctx);
             let proof = match crate::human::script::run_script(&spec.source, &scope_vars, proof_ctx)
@@ -8721,6 +8746,9 @@ pub fn execute_step(
             let mut real_ctx = crate::human::script::ScriptCtx::new(files_root, seed);
             if let Some(browser) = browser {
                 real_ctx = real_ctx.with_browser(browser);
+            }
+            if let Some(media) = media.as_ref() {
+                real_ctx = real_ctx.with_media(std::sync::Arc::clone(media));
             }
             let ctx = std::sync::Arc::new(real_ctx);
             match crate::human::script::run_script(&spec.source, &scope_vars, ctx) {
@@ -10740,6 +10768,13 @@ pub fn playback_recording_with_ai(
             break;
         }
         let step = &recording.steps[step_idx];
+        if let Some(authority) = options.authority.as_ref() {
+            if let Err(message) = authority.check_step(step, true) {
+                failed_step = Some(step.seq);
+                error = Some(format!("workflow authority: {message}"));
+                break;
+            }
+        }
         page_id = refresh_page(&page_id, sessions);
         log::info!(
             "human playback: step {}/{} kind={:?} seq={}",
@@ -16525,6 +16560,7 @@ mod tests {
             })),
             human_wait_secs: 0,
             alert_sink: None,
+            authority: None,
         };
         counting.emit("step", "hi".to_string(), None, None, None, None);
         assert!(!counting.cancelled());
@@ -16547,6 +16583,7 @@ mod tests {
             })),
             human_wait_secs: 0,
             alert_sink: None,
+            authority: None,
         };
         assert!(!options.cancelled());
         options.emit("started", "go".to_string(), None, None, Some(2), None);

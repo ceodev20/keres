@@ -277,6 +277,7 @@ fn real_task_lifecycle_over_installed_stack() {
             created_at_ms: 0,
             updated_at_ms: 0,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         };
         let task = manager.create(request).expect("create live task");
         manager.activate(&task.id).expect("activate");

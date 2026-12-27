@@ -17,12 +17,7 @@ export function CloudProfileConflictDialog() {
       title="Choose browser state"
       footer={
         <>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy}
-            onClick={() => void resolve(false)}
-          >
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void resolve(false)}>
             Keep this computer
           </Button>
           <Button size="sm" disabled={busy} onClick={() => void resolve(true)}>

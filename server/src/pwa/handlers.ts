@@ -840,8 +840,7 @@ export function createPwaGateway(deps: PwaDeps) {
         readBroadcasts(env, ctx.accountId),
         deps.entitlement(env, ctx.accountId),
       ]);
-      const slice =
-        entitlement?.plan === "pro" || entitlement?.plan === "plus" ? "pro" : "free";
+      const slice = entitlement?.plan === "pro" || entitlement?.plan === "plus" ? "pro" : "free";
       const visibleBroadcasts = broadcasts.filter(
         (item) =>
           (item.accountIds ?? []).includes(ctx.accountId) ||
@@ -892,11 +891,7 @@ export function createPwaGateway(deps: PwaDeps) {
     if (req.method === "POST" && path === "/v1/pwa/alerts/clear-past") {
       const ctx = await accountContext(req, env, deps, true);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
-      await clearPastAlerts(
-        env,
-        ctx.accountId,
-        url.searchParams.get("workspaceId") ?? "",
-      );
+      await clearPastAlerts(env, ctx.accountId, url.searchParams.get("workspaceId") ?? "");
       return json({ ok: true });
     }
     {
@@ -926,7 +921,8 @@ export function createPwaGateway(deps: PwaDeps) {
       }
       const taskId = text(body.taskId, 128);
       const stepSeq = Math.max(0, Number(body.stepSeq) || 0);
-      const severity = body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
+      const severity =
+        body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
       const dedupeKey =
         text(body.dedupeKey, 160) ||
         `workflow-alert:${ctx.accountId}:${taskId}:${stepSeq}:${title.slice(0, 80)}`;

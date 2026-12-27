@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Keres Docs — Guide, MCP and Webhooks</title>
+    <meta
+      name="description"
+      content="Keres user guide, MCP setup for AI agents, and webhooks for run results and alerts."
+    />
+    <link rel="canonical" href="https://docs.keresruntime.com/" />
+    <meta name="theme-color" content="#f6f6fb" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <nav class="nav" aria-label="Main">
+      <div class="wrap nav-inner">
+        <a class="brand" href="https://keresruntime.com/"
+          ><img src="/icon.svg" alt="" width="29" height="29" />Keres Docs</a
+        >
+        <div class="nav-links">
+          <a href="#guide">User guide</a>
+          <a href="#mcp">MCP</a>
+          <a href="#webhooks">Webhooks</a>
+          <a href="https://keresruntime.com/">Keres home</a>
+          <a href="mailto:hello@keresruntime.com">Contact</a>
+        </div>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="wrap">
+        <span class="eyebrow">Documentation</span>
+        <h1>Keres, explained simply.</h1>
+        <p>
+          The user guide, MCP setup for AI agents, and webhooks for sending finished work to the
+          tools you already use. Everything else lives in the app.
+        </p>
+      </div>
+    </header>
+
+    <div class="wrap layout">
+      <aside class="side" aria-label="Contents">
+        <p>User guide</p>
+        <a href="#start">Getting started</a>
+        <a href="#profiles">Profiles</a>
+        <a href="#record">Record &amp; replay</a>
+        <a href="#schedules">Tasks &amp; schedules</a>
+        <a href="#ai">AI providers</a>
+        <a href="#backups">Backups &amp; files</a>
+        <p>Developers</p>
+        <a href="#mcp">MCP setup</a>
+        <a href="#mcp-tools">MCP tools</a>
+        <a href="#webhooks">Webhooks</a>
+      </aside>
+
+      <main>
+        <section class="panel" id="guide">
+          <h2>User guide</h2>
+          <p>
+            Keres keeps every part of your browser work separate, then replays the routine parts
+            without asking a model to improvise.
+          </p>
+          <div class="grid2">
+            <div class="tile" id="start">
+              <b>Getting started</b
+              ><span
+                >Install Keres Desktop, create a profile, then either describe a task or capture it
+                by clicking through it once.</span
+              >
+            </div>
+            <div class="tile" id="profiles">
+              <b>Profiles</b
+              ><span
+                >A profile is a complete isolated browser: cookies, logins, storage and tabs stay
+                inside it. Use one per client, store or account.</span
+              >
+            </div>
+            <div class="tile" id="record">
+              <b>Record &amp; replay</b
+              ><span
+                >Capture steps in Task Studio. Replay the exact clicks and inputs, with AI only
+                where a page needs judgment.</span
+              >
+            </div>
+            <div class="tile" id="schedules">
+              <b>Tasks &amp; schedules</b
+              ><span
+                >Run a task now, daily, weekly, overnight or live. Keres keeps history and flags
+                missed or failed runs.</span
+              >
+            </div>
+            <div class="tile" id="ai">
+              <b>AI providers</b
+              ><span
+                >Bring your own key or use a local model. AI keys stay in your operating system
+                vault, and usage is shown with the run.</span
+              >
+            </div>
+            <div class="tile" id="backups">
+              <b>Backups &amp; files</b
+              ><span
+                >Save workspace backups to files you control. Cloud Files is optional and never
+                uploads on its own.</span
+              >
+            </div>
+          </div>
+          <div class="note">
+            Need help? Email <a href="mailto:hello@keresruntime.com">hello@keresruntime.com</a>. We
+            usually reply from a real person, not a bot.
+          </div>
+        </section>
+
+        <section class="panel" id="mcp">
+          <h2>MCP setup</h2>
+          <p>
+            Keres exposes a local MCP server over Streamable HTTP so an AI agent can use a browser
+            profile you control. The agent never gets your everyday browser; every tool is
+            permission-checked.
+          </p>
+          <ol>
+            <li>
+              Open <strong>Keres Desktop → Settings → Developer Mode</strong>, then enable
+              <strong>Connect external AI apps (MCP)</strong>.
+            </li>
+            <li>
+              Choose an access preset (Observe only, Browse &amp; interact, or Fully automate) and
+              copy the config or setup prompt.
+            </li>
+            <li>
+              Add the server to your MCP client and restart it. Ask the client to list Keres tools
+              as a connection check.
+            </li>
+          </ol>
+          <pre><code>{
+  "mcpServers": {
+    "keres": {
+      "url": "http://127.0.0.1:9378/mcp",
+      "headers": { "Authorization": "Bearer PASTE-YOUR-TOKEN-HERE" }
+    }
+  }
+}</code></pre>
+          <div class="note">
+            The token belongs to this machine. Treat it like a password and do not put it in a
+            shared repository or screenshot.
+          </div>
+
+          <h3 id="mcp-tools">What the agent can call</h3>
+          <ul>
+            <li>
+              <strong>Safe:</strong> <code>browser_sessions</code>, <code>browser_pages</code>,
+              <code>browser_snapshot</code>, <code>browser_screenshot</code>.
+            </li>
+            <li>
+              <strong>Standard:</strong> <code>browser_open</code>, <code>browser_navigate</code>,
+              <code>browser_click</code>, <code>browser_type</code>, <code>browser_close</code>.
+            </li>
+            <li>
+              <strong>Advanced:</strong> <code>browser_evaluate</code>, cookies, storage, inspection
+              and privileged lifecycle tools, depending on the preset.
+            </li>
+          </ul>
+          <p>
+            Goal-driven runs can also author workflows and tasks through MCP when the user enables
+            the separate workflow-authoring grant. Recorded steps replay exactly and sensitive
+            actions pause for approval.
+          </p>
+        </section>
+
+        <section class="panel" id="webhooks">
+          <h2>Webhooks</h2>
+          <p>
+            Use webhooks when a run, watch or task should notify another system. Webhooks are
+            outbound JSON events; MCP is for an AI agent operating the browser live.
+          </p>
+          <ol>
+            <li>Open <strong>Settings → Developer Mode → Webhooks &amp; app events</strong>.</li>
+            <li>
+              Create a webhook for a task, copy its URL, and send a test event from your app or
+              automation tool.
+            </li>
+            <li>
+              Keres captures the event fields automatically. If the automatic check misses, press
+              <strong>Check now</strong>.
+            </li>
+            <li>
+              Use field tokens such as <code>{{trigger.email}}</code> inside recorded steps, then
+              activate the webhook.
+            </li>
+          </ol>
+          <pre><code>POST https://api.keresruntime.com/v1/hooks/&lt;your-hook-token&gt;
+Content-Type: application/json
+X-Keres-Event-Id: evt-demo-1
+
+{ "email": "ada@example.com", "subject": "Hello" }</code></pre>
+          <p>
+            Events received during setup are saved as samples only. After activation, events run the
+            task in Keres Cloud and pass the flattened fields as trigger values. You can forward
+            results to n8n, Make, Zapier, or your own HTTP service.
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <footer>
+      <div class="wrap foot">
+        <span>© 2026 Keres. All rights reserved.</span>
+        <span
+          ><a href="https://keresruntime.com/for-developers">For developers</a> ·
+          <a href="mailto:hello@keresruntime.com">hello@keresruntime.com</a> ·
+          <a href="https://keresruntime.com/">Keres home</a></span
+        >
+      </div>
+    </footer>
+  </body>
+</html>

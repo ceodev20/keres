@@ -89,16 +89,16 @@ export const clientApi = {
     });
   },
   setPasskey(seatId: string, setupToken: string, passkey: string) {
-    return call<{ seatId: string; workspaceId: string; role: string }>(
-      "/v1/client/seat/passkey",
-      { method: "POST", body: JSON.stringify({ seatId, setupToken, passkey }) },
-    );
+    return call<{ seatId: string; workspaceId: string; role: string }>("/v1/client/seat/passkey", {
+      method: "POST",
+      body: JSON.stringify({ seatId, setupToken, passkey }),
+    });
   },
   login(seatId: string, passkey: string, deviceId: string) {
-    return call<{ seatId: string; workspaceId: string; role: string }>(
-      "/v1/client/auth/passkey",
-      { method: "POST", body: JSON.stringify({ seatId, passkey, deviceId }) },
-    );
+    return call<{ seatId: string; workspaceId: string; role: string }>("/v1/client/auth/passkey", {
+      method: "POST",
+      body: JSON.stringify({ seatId, passkey, deviceId }),
+    });
   },
   me() {
     return call<ClientMe>("/v1/client/me");
@@ -116,10 +116,9 @@ export const clientApi = {
     return call<{ announcements: ClientAnnouncement[] }>("/v1/client/announcements");
   },
   readAnnouncement(id: string) {
-    return call<{ ok: boolean }>(
-      `/v1/client/announcements/${encodeURIComponent(id)}/read`,
-      { method: "POST" },
-    );
+    return call<{ ok: boolean }>(`/v1/client/announcements/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    });
   },
   browserSession() {
     return call<{ sessionId: string; viewUrl: string; expiresAtMs: number }>(

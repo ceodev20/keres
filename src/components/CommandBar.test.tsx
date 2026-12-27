@@ -41,7 +41,7 @@ describe("CommandBar", () => {
     renderBar();
 
     expect(screen.getByText("Go to Home")).toBeInTheDocument();
-    expect(screen.getByText("Manage browsers")).toBeInTheDocument();
+    expect(screen.getByText("Go to Browser engines")).toBeInTheDocument();
     expect(screen.queryByText("Go to Diagnostics")).not.toBeInTheDocument();
   });
 

@@ -62,8 +62,8 @@ export class BillingService {
       provider: "freemius",
       configured: Boolean(
         this.env.FREEMIUS_PRODUCT_ID &&
-          this.env.FREEMIUS_PLAN_PRO_ID &&
-          this.env.FREEMIUS_SECRET_KEY,
+        this.env.FREEMIUS_PLAN_PRO_ID &&
+        this.env.FREEMIUS_SECRET_KEY,
       ),
       products: CATALOG.map((product) => ({
         sku: product.sku,
@@ -181,7 +181,10 @@ export class BillingService {
     }
   }
 
-  private async recordWebhook(event: BillingEvent, environment: "sandbox" | "live"): Promise<boolean> {
+  private async recordWebhook(
+    event: BillingEvent,
+    environment: "sandbox" | "live",
+  ): Promise<boolean> {
     const id = `wh_${event.eventId}`.slice(0, 200);
     const res = await fetch(`${rest(this.env)}/keres_processed_webhooks`, {
       method: "POST",
@@ -223,18 +226,21 @@ export class BillingService {
     const objects = (payload.objects ?? {}) as Record<string, unknown>;
     const payment = (objects.payment ?? {}) as Record<string, unknown>;
     const marker =
-      payload.is_sandbox === true ||
-      payload.sandbox === true ||
-      payment.is_sandbox === true;
+      payload.is_sandbox === true || payload.sandbox === true || payment.is_sandbox === true;
     const explicitLive = payload.is_sandbox === false || payment.is_sandbox === false;
     if ((sandboxMode && explicitLive) || (!sandboxMode && marker)) {
-      throw new BillingError("BILLING_ENVIRONMENT", "Webhook environment does not match billing mode.", 400);
+      throw new BillingError(
+        "BILLING_ENVIRONMENT",
+        "Webhook environment does not match billing mode.",
+        400,
+      );
     }
     const environment: "sandbox" | "live" = sandboxMode ? "sandbox" : "live";
     let handled = 0;
     for (const event of events) {
       if (await this.alreadyProcessed(event)) continue;
-      const accountId = event.accountId ?? (event.email ? await this.accountForEmail(event.email) : null);
+      const accountId =
+        event.accountId ?? (event.email ? await this.accountForEmail(event.email) : null);
       if (!accountId) continue;
       const orgId = await this.orgForAccount(accountId);
       await this.recordWebhook(event, environment);
@@ -263,7 +269,8 @@ export class BillingService {
     }
     if (event.sku === "addon_always_on") {
       const now = this.now();
-      const active = event.type !== "subscription.cancelled" && event.type !== "subscription.payment_failed";
+      const active =
+        event.type !== "subscription.cancelled" && event.type !== "subscription.payment_failed";
       const quantity = active ? Math.max(0, Math.floor(Number(event.quantity) || 1)) : 0;
       const periodEnd =
         event.periodEndMs && event.periodEndMs > now ? event.periodEndMs : now + 30 * 86_400_000;
@@ -279,7 +286,8 @@ export class BillingService {
     const planSku = event.sku === "plan_pro" ? "plan_pro" : "plan_plus";
     const product = productFor(planSku);
     const now = this.now();
-    const periodEnd = event.periodEndMs && event.periodEndMs > now ? event.periodEndMs : now + 30 * 86_400_000;
+    const periodEnd =
+      event.periodEndMs && event.periodEndMs > now ? event.periodEndMs : now + 30 * 86_400_000;
     const status =
       event.type === "subscription.cancelled"
         ? "cancelled"

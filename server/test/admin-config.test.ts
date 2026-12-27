@@ -147,6 +147,19 @@ describe("admin AI configuration", () => {
     vi.unstubAllGlobals();
   });
 
+  it("routes SMTP and lead sender settings through the admin catalog", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json([])),
+    );
+    const catalog = await vaultCatalog(ENV);
+    for (const keyId of ["SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM"]) {
+      const entry = catalog.find((item) => item.keyId === keyId);
+      expect(entry?.group).toBe("Email");
+    }
+    vi.unstubAllGlobals();
+  });
+
   it("reports the vault catalog from env without exposing values", async () => {
     vi.stubGlobal(
       "fetch",

@@ -68,8 +68,8 @@ export const TOURS: Tour[] = [
       {
         id: "finish",
         headline: "That is the loop",
-        body: "Profile, record, replay, schedule. The Guide on this page explains everything else with pictures — AI providers, integrations, backup sync, and Pro.",
-        route: "/guide",
+        body: "Profile, record, replay, schedule. Docs, MCP setup and help are linked at the bottom of the sidebar, or email hello@keresruntime.com.",
+        route: "/",
         nextLabel: "Finish",
       },
     ],

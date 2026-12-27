@@ -158,10 +158,10 @@ export function Home() {
           hint={runningBrowsers.length > 0 ? "Running right now" : "Nothing running"}
         />
         <StatCard
-          label="Browsers ready"
+          label="Browser engines ready"
           value={`${installedBrowsers}/3`}
           hint={
-            installedBrowsers === 3 ? "All browsers installed" : "Install one to launch profiles"
+            installedBrowsers === 3 ? "All engines installed" : "Install one to launch profiles"
           }
         />
       </div>

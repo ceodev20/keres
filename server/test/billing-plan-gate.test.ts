@@ -38,8 +38,12 @@ describe("billing plan gating", () => {
   it("returns alwaysOnIncluded in the public catalog", () => {
     const service = new BillingService(ENV, {} as CreditService);
     const catalog = service.catalog();
-    expect(catalog.products.find((product) => product.sku === "plan_pro")?.alwaysOnIncluded).toBe(1);
-    expect(catalog.products.find((product) => product.sku === "plan_plus")?.alwaysOnIncluded).toBe(0);
+    expect(catalog.products.find((product) => product.sku === "plan_pro")?.alwaysOnIncluded).toBe(
+      1,
+    );
+    expect(catalog.products.find((product) => product.sku === "plan_plus")?.alwaysOnIncluded).toBe(
+      0,
+    );
   });
 
   it("rejects credit top-up and Always-On checkout on a Free organization", async () => {

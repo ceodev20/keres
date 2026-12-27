@@ -541,7 +541,6 @@ export async function clearPastAlerts(
 ): Promise<boolean> {
   const scope = alertWorkspaceScope(workspaceId);
 
-
   return remove(
     env,
     "keres_pwa_alerts",
@@ -555,7 +554,6 @@ export async function getAlert(
   id: string,
 ): Promise<AlertRow | null> {
   const scope = alertWorkspaceScope(workspaceId);
-
 
   const rows = await getRows<Record<string, unknown>>(
     env,
@@ -577,7 +575,6 @@ export async function setAlertState(
   if (state === "resolved") body.resolved_at = now;
   if (state === "superseded") body.superseded_at = now;
   const scope = alertWorkspaceScope(workspaceId);
-
 
   const ok = await patch(
     env,
@@ -900,9 +897,7 @@ export async function deleteTaskCatalogEntry(
   workspaceId: string,
   taskId: string,
 ): Promise<void> {
-  const scope = workspaceId
-    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
-    : "";
+  const scope = workspaceId ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}` : "";
   await remove(
     env,
     "keres_cloud_task_catalog",

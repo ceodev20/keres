@@ -99,7 +99,11 @@ async function pushAnnouncement(
       // Client push is best-effort.
     }
   }
-  if (item.audienceKind === "agencies" || item.audienceKind === "seats" || item.audienceKind === "client_seats") {
+  if (
+    item.audienceKind === "agencies" ||
+    item.audienceKind === "seats" ||
+    item.audienceKind === "client_seats"
+  ) {
     return;
   }
   try {
@@ -159,10 +163,9 @@ export function createAnnouncementGateway(deps: AnnouncementDeps) {
     if (path === "/v1/announcements" && req.method === "GET") {
       const accountId = await deps.verifySession(req, env);
       if (!accountId) return fail("AUTH_REQUIRED", "Sign in to view announcements.", 401);
-      const views = await new TenancyService(
-        deps.tenancyFor(env),
-        deps.now ?? Date.now,
-      ).listOrgs(accountId);
+      const views = await new TenancyService(deps.tenancyFor(env), deps.now ?? Date.now).listOrgs(
+        accountId,
+      );
       const memberships = views.map((view) => ({
         orgId: view.org.orgId,
         accountId,
@@ -176,7 +179,9 @@ export function createAnnouncementGateway(deps: AnnouncementDeps) {
       const live = (await store.listLive(nowMs())).filter((item) =>
         visibleToAccount(item, memberships, workspaces),
       );
-      return json({ announcements: live.map((item) => itemJson(item, reads.has(item.announcementId))) });
+      return json({
+        announcements: live.map((item) => itemJson(item, reads.has(item.announcementId))),
+      });
     }
 
     const accountRead = /^\/v1\/announcements\/([^/]+)\/read\/?$/.exec(path);
@@ -194,12 +199,7 @@ export function createAnnouncementGateway(deps: AnnouncementDeps) {
         .resolveSession(env, clientToken(req), { allowPaused: true });
       const reads = await store.readsFor("client_seat", context.seat.seatId);
       const live = (await store.listLive(nowMs())).filter((item) =>
-        visibleToSeat(
-          item,
-          context.org.orgId,
-          context.workspace.workspaceId,
-          context.seat.seatId,
-        ),
+        visibleToSeat(item, context.org.orgId, context.workspace.workspaceId, context.seat.seatId),
       );
       return json({
         announcements: live.map((item) => itemJson(item, reads.has(item.announcementId))),

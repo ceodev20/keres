@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { toKeresError } from "../../lib/errors";
-import {
-  getCloudStatus,
-  pauseCloudSchedule,
-  syncCloudSchedule,
-} from "../../services/cloud";
+import { getCloudStatus, pauseCloudSchedule, syncCloudSchedule } from "../../services/cloud";
 import { useTaskStore } from "../../stores/taskStore";
 import type { ScheduleRequest, TaskDefinition } from "../../types";
 import { Button, Modal } from "../ui";
@@ -71,7 +67,9 @@ export function CloudScheduleDialog({
     <Modal
       open
       onClose={onClose}
-      title={changing ? `Change Cloud schedule for "${task.name}"` : `Schedule "${task.name}" in Cloud`}
+      title={
+        changing ? `Change Cloud schedule for "${task.name}"` : `Schedule "${task.name}" in Cloud`
+      }
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose} disabled={saving}>

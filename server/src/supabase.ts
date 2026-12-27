@@ -151,10 +151,7 @@ export async function fetchEntitlement(
     addonComputeOnceMinutes,
     addonStorageOnceActive,
   );
-  const alwaysOnIncluded = Math.max(
-    0,
-    Number(row.always_on_included) || (plan === "pro" ? 1 : 0),
-  );
+  const alwaysOnIncluded = Math.max(0, Number(row.always_on_included) || (plan === "pro" ? 1 : 0));
   const addonAlwaysOnQuantity = Math.max(
     0,
     Number(row.addon_always_on_quantity) || (row.addon_always_on_active === true ? 1 : 0),

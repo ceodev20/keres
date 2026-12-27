@@ -92,8 +92,8 @@ export function CloudAccountCard() {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted">
-              Cloud execution is part of Keres Plus and Pro. Keep schedules running while this device is
-              asleep, with usage tracked in this account.
+              Cloud execution is part of Keres Plus and Pro. Keep schedules running while this
+              device is asleep, with usage tracked in this account.
             </p>
             <div className="flex gap-2">
               <Button

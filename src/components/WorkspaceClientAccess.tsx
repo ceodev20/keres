@@ -14,7 +14,9 @@ import {
 import { Badge, Button, Field, Input, toast } from "./ui";
 
 function when(value: number | null): string {
-  return value ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "—";
+  return value
+    ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : "—";
 }
 
 export function WorkspaceClientAccess({
@@ -158,7 +160,9 @@ export function WorkspaceClientAccess({
             <select
               className="w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-xs text-text"
               value={role}
-              onChange={(event) => setRole(event.target.value === "operator" ? "operator" : "viewer")}
+              onChange={(event) =>
+                setRole(event.target.value === "operator" ? "operator" : "viewer")
+              }
             >
               <option value="viewer">Viewer</option>
               <option value="operator">Operator</option>

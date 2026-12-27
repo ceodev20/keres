@@ -269,7 +269,8 @@ mod tests {
     #[test]
     fn edge_launch_prevents_de_elevation_relaunch() {
         let mut edge = spec(9222);
-        edge.executable = PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+        edge.executable =
+            PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
         let command = build_launch_command(&edge);
         let args: Vec<String> = command
             .get_args()

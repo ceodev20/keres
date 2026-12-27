@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  BookOpen,
   Bot,
   Building2,
   Lock,
+  Mail,
   MonitorSmartphone,
   Palette,
   ShieldCheck,
@@ -189,6 +191,43 @@ export function Settings() {
           </p>
         </>
       ) : null}
+
+      <section data-testid="help-contact-section">
+        <SectionTitle icon={Mail}>Help &amp; contact</SectionTitle>
+        <Card>
+          <CardBody className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-text">Questions or need a hand?</p>
+              <p className="mt-0.5 text-xs text-muted">
+                Email{" "}
+                <a
+                  className="font-medium text-brand-600 hover:underline dark:text-brand-300"
+                  href="mailto:hello@keresruntime.com?subject=Keres%20enquiry"
+                >
+                  hello@keresruntime.com
+                </a>{" "}
+                or read the docs at docs.keresruntime.com.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:border-brand-500/40"
+                href="mailto:hello@keresruntime.com?subject=Keres%20enquiry"
+              >
+                <Mail size={13} aria-hidden="true" /> Email us
+              </a>
+              <a
+                className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:border-brand-500/40"
+                href="https://docs.keresruntime.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <BookOpen size={13} aria-hidden="true" /> Docs
+              </a>
+            </div>
+          </CardBody>
+        </Card>
+      </section>
 
       <section>
         <Card data-testid="security-notes">

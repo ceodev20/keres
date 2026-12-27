@@ -54,7 +54,16 @@ const mock = vi.hoisted(() => ({
     enableCloud: vi.fn(),
     getCloudStatus: vi.fn(),
     updateCloudSettings: vi.fn(),
-    getCloudLocations: vi.fn(async () => [{ code: "fra", name: "Frankfurt", country: "Germany", geoRegion: "eu", dataRateGroup: "standard", requiresPaidPlan: false }]),
+    getCloudLocations: vi.fn(async () => [
+      {
+        code: "fra",
+        name: "Frankfurt",
+        country: "Germany",
+        geoRegion: "eu",
+        dataRateGroup: "standard",
+        requiresPaidPlan: false,
+      },
+    ]),
     getCloudNetworkUsage: vi.fn(),
     getCloudNetworkRuns: vi.fn(),
     enrollCloudServer: vi.fn(),
@@ -85,7 +94,8 @@ const mock = vi.hoisted(() => ({
 }));
 
 vi.mock("../stores/authStore", () => {
-  const hook = (selector?: (s: typeof mock.auth) => unknown) => (selector ? selector(mock.auth) : mock.auth);
+  const hook = (selector?: (s: typeof mock.auth) => unknown) =>
+    selector ? selector(mock.auth) : mock.auth;
   hook.getState = () => mock.auth;
   return { useAuthStore: hook };
 });
@@ -103,7 +113,9 @@ vi.mock("../stores/workspaceStore", () => {
 });
 vi.mock("../services/cloud", () => mock.cloud);
 vi.mock("../services/task", () => ({ listTasks: mock.others.listTasks }));
-vi.mock("../services/humanRecording", () => ({ listHumanRecordings: mock.others.listHumanRecordings }));
+vi.mock("../services/humanRecording", () => ({
+  listHumanRecordings: mock.others.listHumanRecordings,
+}));
 vi.mock("../services/tenancy", () => ({ getCredits: mock.others.getCredits }));
 vi.mock("../services/billing", () => ({ getBillingSummary: mock.others.getBillingSummary }));
 vi.mock("../services/opener", () => ({ tryOpenExternalUrl: mock.others.tryOpenExternalUrl }));
@@ -162,8 +174,17 @@ function renderPage() {
 
 describe("CloudPage", () => {
   beforeEach(() => {
-    mock.auth.status = { signedIn: false, plan: "free", stale: false, deviceCount: 1, syncAvailable: false, cliAvailable: false };
-    mock.profile.profiles = [{ id: "profile_1", name: "Work", engine: "chromium", chromiumBrowser: "edge" }];
+    mock.auth.status = {
+      signedIn: false,
+      plan: "free",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: false,
+      cliAvailable: false,
+    };
+    mock.profile.profiles = [
+      { id: "profile_1", name: "Work", engine: "chromium", chromiumBrowser: "edge" },
+    ];
     mock.profile.loading = false;
     mock.cloud.enableCloud.mockReset();
     mock.cloud.enableCloud.mockResolvedValue(statusWithMachine().machines[0]);
@@ -173,7 +194,10 @@ describe("CloudPage", () => {
     mock.cloud.disableCloud.mockClear();
     mock.cloud.removeCloud.mockClear();
     mock.cloud.enrollCloudServer.mockReset();
-    mock.cloud.enrollCloudServer.mockResolvedValue({ runCommand: "curl https://runner.example/install | sh", token: "secret" });
+    mock.cloud.enrollCloudServer.mockResolvedValue({
+      runCommand: "curl https://runner.example/install | sh",
+      token: "secret",
+    });
     mock.cloud.getCloudNetworkUsage.mockReset();
     mock.cloud.getCloudNetworkUsage.mockResolvedValue({
       entries: [],
@@ -188,7 +212,8 @@ describe("CloudPage", () => {
     mock.cloud.getCloudNetworkRuns.mockReset();
     mock.cloud.getCloudNetworkRuns.mockResolvedValue({ totalRuns: 0, runs: [] });
     Object.values(mock.others).forEach((value) => {
-      if (typeof value === "function" && "mockClear" in value) (value as { mockClear: () => void }).mockClear();
+      if (typeof value === "function" && "mockClear" in value)
+        (value as { mockClear: () => void }).mockClear();
     });
   });
 
@@ -198,21 +223,42 @@ describe("CloudPage", () => {
   });
 
   it("shows plans to a signed-in free user", async () => {
-    mock.auth.status = { signedIn: true, plan: "free", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "free",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     renderPage();
     expect(await screen.findByText(/Choose Plus or Pro to use Cloud/i)).toBeInTheDocument();
     expect(screen.getByTestId("pricing-stub")).toBeInTheDocument();
   });
 
   it("asks for a profile before setup", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     mock.profile.profiles = [];
     renderPage();
     expect(await screen.findByText(/Create a browser profile first/i)).toBeInTheDocument();
   });
 
   it("walks a Plus user through on-demand managed setup", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     renderPage();
     fireEvent.click(await screen.findByTestId("cloud-purpose-on_demand"));
     fireEvent.click(screen.getByTestId("cloud-runner-managed"));
@@ -226,7 +272,14 @@ describe("CloudPage", () => {
   });
 
   it("starts Always-On managed setup", async () => {
-    mock.auth.status = { signedIn: true, plan: "pro", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "pro",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     renderPage();
     fireEvent.click(await screen.findByTestId("cloud-purpose-always_on"));
     fireEvent.click(screen.getByTestId("cloud-runner-managed"));
@@ -238,7 +291,14 @@ describe("CloudPage", () => {
   });
 
   it("generates a BYO server command without managed setup", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     renderPage();
     fireEvent.click(await screen.findByTestId("cloud-purpose-always_on"));
     fireEvent.click(screen.getByTestId("cloud-runner-byo"));
@@ -251,7 +311,14 @@ describe("CloudPage", () => {
   });
 
   it("shows the dashboard for Plus and lazy-loads network usage", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     mock.cloud.getCloudStatus.mockResolvedValue(statusWithMachine());
     renderPage();
     expect(await screen.findByTestId("cloud-tabs")).toBeInTheDocument();
@@ -263,11 +330,20 @@ describe("CloudPage", () => {
   });
 
   it("shows the saved default profile with its browser name", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     mock.cloud.getCloudStatus.mockResolvedValue(statusWithMachine());
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
-    const select = (await screen.findByText("Default browser profile")).parentElement?.querySelector("select");
+    const select = (
+      await screen.findByText("Default browser profile")
+    ).parentElement?.querySelector("select");
     expect(select).toBeTruthy();
     expect(select).toHaveValue("profile_1");
     expect(select).toHaveTextContent("Work · Microsoft Edge");
@@ -286,7 +362,14 @@ describe("CloudPage", () => {
   });
 
   it("requires a verification modal before turning off a running cloud browser", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     mock.cloud.getCloudStatus.mockResolvedValue(statusWithMachine("running"));
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
@@ -294,13 +377,18 @@ describe("CloudPage", () => {
     expect(mock.cloud.disableCloud).not.toHaveBeenCalled();
     expect(await screen.findByText("Turn off Cloud?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Turn off Cloud" }));
-    await waitFor(() =>
-      expect(mock.cloud.disableCloud).toHaveBeenCalledWith("machine_1", "ws_1"),
-    );
+    await waitFor(() => expect(mock.cloud.disableCloud).toHaveBeenCalledWith("machine_1", "ws_1"));
   });
 
   it("disables Turn off when the managed cloud is already stopped", async () => {
-    mock.auth.status = { signedIn: true, plan: "plus", stale: false, deviceCount: 1, syncAvailable: true, cliAvailable: false };
+    mock.auth.status = {
+      signedIn: true,
+      plan: "plus",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: false,
+    };
     mock.cloud.getCloudStatus.mockResolvedValue(statusWithMachine("stopped"));
     renderPage();
     fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));

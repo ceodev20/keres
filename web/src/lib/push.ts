@@ -84,7 +84,9 @@ export async function pushState(): Promise<"unsupported" | "off" | "on" | "denie
  */
 const PUSH_DISABLED_KEY = "keres.push.disabled";
 
-export async function ensurePushRegistration(): Promise<"on" | "off" | "denied" | "unsupported" | "failed"> {
+export async function ensurePushRegistration(): Promise<
+  "on" | "off" | "denied" | "unsupported" | "failed"
+> {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   if (localStorage.getItem(PUSH_DISABLED_KEY) === "1") return "off";

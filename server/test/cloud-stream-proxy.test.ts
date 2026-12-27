@@ -30,7 +30,9 @@ describe("stream upstream retry", () => {
       true,
     );
     expect(isStreamOriginAllowed("https://evil.example", "https://api.example.test")).toBe(false);
-    expect(isStreamOriginAllowed("http://api.example.test", "https://api.example.test")).toBe(false);
+    expect(isStreamOriginAllowed("http://api.example.test", "https://api.example.test")).toBe(
+      false,
+    );
   });
 
   it("classifies Fly edge transient statuses", () => {
@@ -46,7 +48,9 @@ describe("stream upstream retry", () => {
     const calls: string[] = [];
     const fetcher = (async (input: RequestInfo | URL) => {
       calls.push(String(input));
-      return calls.length < 3 ? response(520, "edge booting") : response(200, "<html>selkies</html>");
+      return calls.length < 3
+        ? response(520, "edge booting")
+        : response(200, "<html>selkies</html>");
     }) as typeof fetch;
     const result = await fetchStreamUpstream(
       "https://ws.example.test/stream/",
@@ -138,9 +142,7 @@ describe("stream upstream retry", () => {
     const fetcher = (async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push(url);
-      return url.startsWith("https://")
-        ? response(520, "edge booting")
-        : response(200, "ready");
+      return url.startsWith("https://") ? response(520, "edge booting") : response(200, "ready");
     }) as typeof fetch;
     const result = await fetchStreamUpstream(
       "https://ws.example.test/stream/",
@@ -151,9 +153,6 @@ describe("stream upstream retry", () => {
       async () => undefined,
     );
     expect(result.status).toBe(200);
-    expect(calls).toEqual([
-      "https://ws.example.test/stream/",
-      "http://ws.example.test/stream/",
-    ]);
+    expect(calls).toEqual(["https://ws.example.test/stream/", "http://ws.example.test/stream/"]);
   });
 });

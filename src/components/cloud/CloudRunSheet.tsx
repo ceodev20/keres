@@ -64,7 +64,9 @@ export function CloudRunSheet({
     setNeedsSetup(false);
     try {
       if (workspaceId !== selected) {
-        throw new Error("Switch to that workspace from the workspace menu first, then run it in Cloud.");
+        throw new Error(
+          "Switch to that workspace from the workspace menu first, then run it in Cloud.",
+        );
       }
       const status = await getCloudStatus(workspaceId);
       if (!status.machines[0]) {
@@ -124,7 +126,8 @@ export function CloudRunSheet({
           <p className="text-xs font-medium text-muted">Task</p>
           <p className="mt-1 font-medium text-text">{task.name}</p>
           <p className="mt-1 text-xs text-muted">
-            Cloud uses this task's synced browser profile on the workspace runner and draws from workspace credits.
+            Cloud uses this task's synced browser profile on the workspace runner and draws from
+            workspace credits.
           </p>
         </div>
 
@@ -169,7 +172,9 @@ export function CloudRunSheet({
               />
               <span>
                 <span className="font-medium text-text">Run once in Cloud</span>
-                <span className="block text-xs text-muted">Keep the schedule on this computer.</span>
+                <span className="block text-xs text-muted">
+                  Keep the schedule on this computer.
+                </span>
               </span>
             </label>
           </div>
@@ -191,7 +196,10 @@ export function CloudRunSheet({
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <p
+            role="alert"
+            className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+          >
             {error}
           </p>
         ) : null}
@@ -199,5 +207,3 @@ export function CloudRunSheet({
     </Modal>
   );
 }
-
-

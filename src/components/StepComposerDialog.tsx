@@ -263,99 +263,99 @@ export function StepComposerDialog({
           />
 
           <label className="flex items-start gap-2 rounded-lg border border-line bg-surface2/40 px-3 py-2 text-xs text-muted">
-          <input
-            type="checkbox"
-            checked={aiEveryRun}
-            onChange={(event) => setAiEveryRun(event.target.checked)}
-            className="mt-0.5"
-            data-testid="step-composer-ai-every-run"
-          />
-          <span>
-            <span className="font-medium text-text">Use AI on every run</span>
-            <span className="block text-[11px] text-faint">
-              Off keeps the free proved step. On calls the model each replay and shows its real
-              result before adding.
+            <input
+              type="checkbox"
+              checked={aiEveryRun}
+              onChange={(event) => setAiEveryRun(event.target.checked)}
+              className="mt-0.5"
+              data-testid="step-composer-ai-every-run"
+            />
+            <span>
+              <span className="font-medium text-text">Use AI on every run</span>
+              <span className="block text-[11px] text-faint">
+                Off keeps the free proved step. On calls the model each replay and shows its real
+                result before adding.
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
 
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-text">Where?</p>
-          <div className="flex flex-wrap gap-2" data-testid="step-composer-scope">
-            {(
-              [
-                ["page", "Whole page"],
-                ["element", "Pick an element"],
-                ["none", "No page"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setScope(value)}
-                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  effectiveScope === value
-                    ? "border-brand-500 bg-brand-500/10 text-brand-700 dark:text-brand-300"
-                    : "border-line bg-surface text-muted hover:bg-surface2 hover:text-text"
-                }`}
-                data-testid={`step-composer-scope-${value}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {scope === "element" ? (
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
-                <MousePointer2 size={12} className="shrink-0 text-muted" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-xs text-muted">
-                  {pickedLabel || "No element picked yet"}
-                </span>
-                {sessionId && pageId ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void pick()}
-                    disabled={picking}
-                    data-testid="step-composer-pick"
-                  >
-                    {picking ? "Picking..." : "Pick"}
-                  </Button>
-                ) : null}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">Where?</p>
+            <div className="flex flex-wrap gap-2" data-testid="step-composer-scope">
+              {(
+                [
+                  ["page", "Whole page"],
+                  ["element", "Pick an element"],
+                  ["none", "No page"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setScope(value)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    effectiveScope === value
+                      ? "border-brand-500 bg-brand-500/10 text-brand-700 dark:text-brand-300"
+                      : "border-line bg-surface text-muted hover:bg-surface2 hover:text-text"
+                  }`}
+                  data-testid={`step-composer-scope-${value}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {scope === "element" ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
+                  <MousePointer2 size={12} className="shrink-0 text-muted" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted">
+                    {pickedLabel || "No element picked yet"}
+                  </span>
+                  {sessionId && pageId ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void pick()}
+                      disabled={picking}
+                      data-testid="step-composer-pick"
+                    >
+                      {picking ? "Picking..." : "Pick"}
+                    </Button>
+                  ) : null}
+                </div>
+                <p className="flex items-center gap-1 text-[11px] text-muted">
+                  <MousePointer2 size={11} aria-hidden="true" />
+                  {pickedLabel
+                    ? "Keres will use the picked element."
+                    : "If the element is not visible yet, describe its text or role in the prompt."}
+                </p>
               </div>
-              <p className="flex items-center gap-1 text-[11px] text-muted">
-                <MousePointer2 size={11} aria-hidden="true" />
-                {pickedLabel
-                  ? "Keres will use the picked element."
-                  : "If the element is not visible yet, describe its text or role in the prompt."}
-              </p>
+            ) : null}
+            <p className="text-[11px] text-faint">Target: {targetLabel}</p>
+          </div>
+
+          {variables.length > 0 ? (
+            <p className="text-[11px] text-faint">
+              Available values: {variables.map((name) => `{{${name}}}`).join(", ")}
+            </p>
+          ) : null}
+
+          {history.length > 0 ? (
+            <div
+              className="space-y-1.5 rounded-xl border border-line bg-surface2/40 p-3"
+              data-testid="step-composer-chat"
+            >
+              {history.map((message, index) => (
+                <p
+                  key={`${message.role}-${index}`}
+                  className={`text-xs ${message.role === "user" ? "font-medium text-text" : "text-muted"}`}
+                >
+                  <span className="text-faint">{message.role === "user" ? "You" : "Keres"}: </span>
+                  {message.text}
+                </p>
+              ))}
             </div>
           ) : null}
-          <p className="text-[11px] text-faint">Target: {targetLabel}</p>
-        </div>
-
-        {variables.length > 0 ? (
-          <p className="text-[11px] text-faint">
-            Available values: {variables.map((name) => `{{${name}}}`).join(", ")}
-          </p>
-        ) : null}
-
-        {history.length > 0 ? (
-          <div
-            className="space-y-1.5 rounded-xl border border-line bg-surface2/40 p-3"
-            data-testid="step-composer-chat"
-          >
-            {history.map((message, index) => (
-              <p
-                key={`${message.role}-${index}`}
-                className={`text-xs ${message.role === "user" ? "font-medium text-text" : "text-muted"}`}
-              >
-                <span className="text-faint">{message.role === "user" ? "You" : "Keres"}: </span>
-                {message.text}
-              </p>
-            ))}
-          </div>
-        ) : null}
         </div>
 
         {error ? (

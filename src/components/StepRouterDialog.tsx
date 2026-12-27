@@ -174,7 +174,8 @@ export function StepRouterDialog({
             <p className="text-sm font-medium text-text">Clean or transform data</p>
           </div>
           <p className="mt-1 text-xs text-muted">
-            Keres writes and proves one Smart step — data, text, or live browser actions — then it runs free with no AI at replay.
+            Keres writes and proves one Smart step — data, text, or live browser actions — then it
+            runs free with no AI at replay.
           </p>
           <Textarea
             value={smartPrompt}

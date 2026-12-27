@@ -451,3 +451,30 @@ documented honestly in stage22.md rather than claimed otherwise.
   bound runaway cost.
 - Logs record identifiers and outcomes only, never tokens, cookies, passwords,
   or key material.
+
+---
+
+## Media primitives security (ADR-099)
+
+Script recipes gained `tts_generate` and `render_timeline` (primitives v12) without exposing shell or process access to Rhai.
+
+- **Sandbox:** every media path goes through `agent::workspace::resolve_sandboxed`; absolute paths, `..`, and symlink escapes are refused. Inputs must be files; outputs require `.mp3`/`.ass`/`.mp4` and cannot overwrite inputs.
+- **Private process execution:** FFmpeg is invoked with `std::process::Command` using an absolute binary path and native argument arrays — no `cmd.exe`/`sh`. Explicit `-map` selects clip video + voiceover audio; silent scenes use `anullsrc`.
+- **Filter injection prevented:** no user path or user filter string enters `-vf`/`-filter_complex`. ASS captions are staged as `sub_N.ass` in a per-run temp directory; transitions come from an allowlist; offsets/durations are validated numbers. Unknown scene fields fail.
+- **Verified lazy FFmpeg:** never bundled. Managed binary first, probed system binary (absolute `PATH` entries only) second, then a pinned HTTPS gzip download with embedded SHA-256. Hash mismatch fails closed; decompression is size-capped; installation is locked; the installed binary must probe `ass`/`xfade`/`acrossfade`/`sidechaincompress`/`libx264`/`aac`. Source/version/license/hash are recorded in a local `NOTICE.txt`.
+- **Bounded execution:** per-process wall-clock timeouts kill hanging FFmpeg children; stderr capture is bounded; two concurrent renders max; scene count, per-scene/total duration, TTS text length, audio bytes, and download sizes are capped; temp dirs and partial `.part.mp4` outputs are removed on failure.
+- **Dry-run:** proof runs call no TTS network, download no FFmpeg, spawn no process, and write no files.
+- **Logging:** metadata only (character counts, voice, duration, scene counts, sizes) — never utterance text, captions, or file contents.
+
+Residual: the default TTS provider is an online Microsoft Edge Read Aloud client; see `docs/PRIVACY.md` for the disclosed egress.
+
+---
+
+## MCP workflow authoring security (ADR-100)
+
+- **Separate grant:** `mcp.workflowAuthoring` (Settings → AI access, default off) exposes workflow/task/watch/file authoring tools; `workflow_capabilities` remains discoverable. Browser access presets still cap step capabilities; `WorkflowAuthority` records the connection/client, allowed profiles, external-effect/script/upload/evaluate/AI flags and bounds, is enforced during authoring and checked by playback before each step.
+- **Server-owned proof:** step proof metadata is stripped from client input, computed before a draft mutation, bound to step content (edits invalidate it), and carries `captured_live` / `live_verified` / `dry_run_verified` / `declared` / `unverified`. Failed proof never mutates a draft; clients cannot forge proof.
+- **Session ownership:** capture/live proof uses MCP-owned `ApiClient` sessions only; another connection or a desktop-user session is refused. Drafts are owner-scoped; optimistic revisions prevent silent clobbering.
+- **Capture:** browser operations and tab events are recorded into drafts; agent-driven capture suppresses DOM event capture so operations are not duplicated. Pill/Task Studio stay UI-bound.
+- **Workspace files:** `workspace_file_*` uses the same `ai_files` sandbox resolver with read/write caps; delete is Fully automate-only.
+- **Idempotency/audit:** mutating tools accept `idempotencyKey` (10-minute per-connection cache). Existing enterprise task guards and audit events apply to task mutations. No step values, secrets, cookies or page content enter logs or events.

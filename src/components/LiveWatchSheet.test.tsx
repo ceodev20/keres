@@ -165,5 +165,3 @@ describe("LiveWatchSheet", () => {
     expect(screen.getByRole("button", { name: /save and start watching/i })).toBeDisabled();
   });
 });
-
-

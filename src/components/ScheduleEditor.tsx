@@ -7,13 +7,7 @@ import type { TaskDefinition } from "../types";
 import { Button } from "./ui";
 import { ScheduleDialog } from "./ScheduleDialog";
 
-const ACTIVE_STATUSES = new Set([
-  "queued",
-  "running",
-  "paused",
-  "cancelling",
-  "retrying",
-]);
+const ACTIVE_STATUSES = new Set(["queued", "running", "paused", "cancelling", "retrying"]);
 
 const FINISHED_STATUSES = new Set(["completed", "failed", "cancelled", "expired"]);
 
@@ -81,9 +75,7 @@ export function ScheduleEditor({
         >
           <CalendarPlus size={13} aria-hidden="true" /> {label}
         </Button>
-        {dialogOpen ? (
-          <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} />
-        ) : null}
+        {dialogOpen ? <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} /> : null}
       </div>
     );
   }
@@ -197,9 +189,7 @@ export function ScheduleEditor({
           ) : null}
         </div>
       ) : null}
-      {dialogOpen ? (
-        <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} />
-      ) : null}
+      {dialogOpen ? <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} /> : null}
     </div>
   );
 }

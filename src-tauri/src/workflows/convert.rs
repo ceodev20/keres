@@ -328,6 +328,7 @@ pub fn from_agent(recording: TaskRecording) -> WorkflowDefinition {
         } else {
             recording.recorded_at_ms
         },
+        authority: None,
     }
 }
 

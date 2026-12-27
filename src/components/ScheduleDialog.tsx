@@ -11,13 +11,7 @@ import { WhenPicker } from "./WhenPicker";
  * so the picker starts fresh and a failed save keeps the dialog (and its
  * error) visible instead of collapsing.
  */
-export function ScheduleDialog({
-  task,
-  onClose,
-}: {
-  task: TaskDefinition;
-  onClose: () => void;
-}) {
+export function ScheduleDialog({ task, onClose }: { task: TaskDefinition; onClose: () => void }) {
   const [when, setWhen] = useState<ScheduleRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const error = useTaskStore((state) => state.error);

@@ -39,6 +39,7 @@ pub struct WorkspaceCore {
     pub replay_cancels: Arc<std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
     pub promote_stash:
         Arc<std::sync::Mutex<HashMap<String, Vec<crate::human::promote::PromotedCandidate>>>>,
+    pub authoring: Arc<crate::workflows::authoring_service::WorkflowAuthoring>,
 }
 
 /// Loaded workspace cores plus the currently active workspace.

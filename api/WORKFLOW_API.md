@@ -29,16 +29,16 @@ workflows use `wf_*`.
 
 ## 2. Commands
 
-| Command | Args | Returns | Notes |
-| --- | --- | --- | --- |
-| `workflow_list` | — | `WorkflowDefinition[]` | Canonical + unconverted legacy, newest first |
-| `workflow_get` | `workflowId` | `WorkflowDefinition` | Canonical first, then legacy |
-| `workflow_save` | `workflow` | `WorkflowDefinition` | Normalizes ids/timestamps/sequences, writes canonical |
-| `workflow_delete` | `workflowId` | `boolean` | Deletes only the canonical copy; legacy stays |
-| `workflow_ensure` | `recordingId` | `WorkflowDefinition` | Canonicalizes one legacy recording on first use |
-| `workflow_revisions` | `workflowId` | `number[]` | Revision numbers, newest first |
-| `workflow_get_revision` | `workflowId`, `revision` | `WorkflowDefinition` | Loads an immutable revision |
-| `workflow_migrate` | `dryRun?: boolean` | `WorkflowMigrationReport` | Dry-run by default; idempotent; never overwrites canonical |
+| Command                 | Args                     | Returns                   | Notes                                                      |
+| ----------------------- | ------------------------ | ------------------------- | ---------------------------------------------------------- |
+| `workflow_list`         | —                        | `WorkflowDefinition[]`    | Canonical + unconverted legacy, newest first               |
+| `workflow_get`          | `workflowId`             | `WorkflowDefinition`      | Canonical first, then legacy                               |
+| `workflow_save`         | `workflow`               | `WorkflowDefinition`      | Normalizes ids/timestamps/sequences, writes canonical      |
+| `workflow_delete`       | `workflowId`             | `boolean`                 | Deletes only the canonical copy; legacy stays              |
+| `workflow_ensure`       | `recordingId`            | `WorkflowDefinition`      | Canonicalizes one legacy recording on first use            |
+| `workflow_revisions`    | `workflowId`             | `number[]`                | Revision numbers, newest first                             |
+| `workflow_get_revision` | `workflowId`, `revision` | `WorkflowDefinition`      | Loads an immutable revision                                |
+| `workflow_migrate`      | `dryRun?: boolean`       | `WorkflowMigrationReport` | Dry-run by default; idempotent; never overwrites canonical |
 
 ---
 
@@ -81,7 +81,7 @@ a second step schema.
   "humanCreated": 0,
   "agentCreated": 0,
   "existing": 0,
-  "failed": [{ "source": "agent", "id": "rec_...", "error": "..." }]
+  "failed": [{ "source": "agent", "id": "rec_...", "error": "..." }],
 }
 ```
 
@@ -124,7 +124,7 @@ An explicit App step is `kind: "app"` with config in `meta`:
   "arguments": "{\"channel\":\"#ops\",\"text\":\"{{summary}}\"}",
   "connectedAccountId": "ca_...",
   "allowDestructive": "true",
-  "outputVariable": "send_receipt"
+  "outputVariable": "send_receipt",
 }
 ```
 

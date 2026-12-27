@@ -1,6 +1,6 @@
 [package]
 name = "keres"
-version = "0.1.3"
+version = "0.1.4"
 description = "Keres Browser"
 authors = ["Keres Contributors"]
 edition = "2021"
@@ -58,6 +58,15 @@ rand = "0.8"
 zeroize = "1"
 base64 = "0.22"
 rhai = "1.26.1"
+# Media primitives (ADR-099). Edge TTS is an online Microsoft Read Aloud
+# client; MIT, tiny surface, and its TLS/WebSocket deps are already in the
+# graph via ureq/tokio-tungstenite. Pinned exactly because the wire protocol
+# is external and unofficial. The local vendor patch points the WebSocket at
+# Microsoft's current synthesis host (see vendor/kothok-edge-tts/PATCHES.md).
+kothok-edge-tts = "=0.2.10"
+# Gzip decoding for the lazily downloaded FFmpeg single-binary artifacts.
+# Already in the dependency graph through zip/pdf tooling.
+flate2 = "1"
 scraper = "0.27.0"
 # Document data: PDFs (page-aware text extraction) and Markdown (headings,
 # links, tables). Both pure Rust, both actively maintained.
@@ -73,6 +82,13 @@ ego-tree = "0.11.0"
 chrono = "0.4.45"
 regex = "1.13.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[patch.crates-io]
+# Upstream 0.2.10 still targets the retired speech.platform.bing.com synthesis
+# host (Microsoft began returning HTTP 403 in October 2026). The vendored copy
+# is the same MIT-licensed crate with the endpoint switched to
+# api.msedgeservices.com; see vendor/kothok-edge-tts/PATCHES.md.
+kothok-edge-tts = { path = "vendor/kothok-edge-tts" }
 
 [target.'cfg(unix)'.dependencies]
 # Graceful SIGTERM/SIGINT handling for the cloud runner. Chromium must be

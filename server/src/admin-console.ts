@@ -410,6 +410,97 @@ export const VAULT_CATALOG: VaultCatalogEntry[] = [
     provider: "web-push",
     required: false,
   },
+  {
+    keyId: "SMTP_HOST",
+    group: "Email",
+    label: "SMTP server host",
+    provider: "smtp",
+    required: false,
+  },
+  {
+    keyId: "SMTP_PORT",
+    group: "Email",
+    label: "SMTP port (Brevo: 587)",
+    provider: "smtp",
+    required: false,
+  },
+  {
+    keyId: "SMTP_USERNAME",
+    group: "Email",
+    label: "SMTP login",
+    provider: "smtp",
+    required: false,
+  },
+  {
+    keyId: "SMTP_PASSWORD",
+    group: "Email",
+    label: "SMTP password / relay key",
+    provider: "smtp",
+    required: false,
+  },
+  {
+    keyId: "SMTP_FROM",
+    group: "Email",
+    label: "Auth email sender (verify@mail.keresruntime.com)",
+    provider: "smtp",
+    required: false,
+  },
+  {
+    keyId: "LEAD_FROM",
+    group: "Email",
+    label: "Lead alert sender (notifications@keresruntime.com)",
+    provider: "email",
+    required: false,
+  },
+  {
+    keyId: "LEAD_NOTIFY_TO",
+    group: "Email",
+    label: "Lead alert recipient (hello@keresruntime.com)",
+    provider: "email",
+    required: false,
+  },
+  {
+    keyId: "EMAIL_FROM",
+    group: "Email",
+    label: "Cloudflare email sender (notifications@keresruntime.com)",
+    provider: "email",
+    required: false,
+  },
+  {
+    keyId: "AUTH_EMAIL_FROM",
+    group: "Email",
+    label: "Auth hook sender (notifications@keresruntime.com)",
+    provider: "email",
+    required: false,
+  },
+  {
+    keyId: "EMAIL_REPLY_TO",
+    group: "Email",
+    label: "Reply-To header for all emails (hello@keresruntime.com)",
+    provider: "email",
+    required: false,
+  },
+  {
+    keyId: "SEND_EMAIL_HOOK_SECRET",
+    group: "Email",
+    label: "Supabase Send Email Hook secret (v1,whsec_...)",
+    provider: "supabase",
+    required: false,
+  },
+  {
+    keyId: "AUTH_HOOK_URI",
+    group: "Email",
+    label: "Supabase Send Email Hook URL override",
+    provider: "supabase",
+    required: false,
+  },
+  {
+    keyId: "SUPABASE_MANAGEMENT_TOKEN",
+    group: "Platform",
+    label: "Supabase Management API token (SMTP apply)",
+    provider: "supabase",
+    required: false,
+  },
 ];
 
 export async function vaultCatalog(env: Env) {
@@ -1551,4 +1642,227 @@ export async function listAdminAudit(
     detail: row.detail ?? {},
     atMs: row.at_ms,
   }));
+}
+
+// --- Email/SMTP configuration (vault-backed) ------------------------------
+
+const DEFAULT_SMTP_FROM = "verify@mail.keresruntime.com";
+const DEFAULT_EMAIL_FROM = "notifications@keresruntime.com";
+const DEFAULT_LEAD_TO = "hello@keresruntime.com";
+const DEFAULT_REPLY_TO = "hello@keresruntime.com";
+
+export interface SmtpStatusView {
+  host: string;
+  port: string;
+  username: string;
+  from: string;
+  configured: boolean;
+  passwordConfigured: boolean;
+  managementTokenConfigured: boolean;
+  leadSender: string;
+  leadRecipient: string;
+  leadTransportConfigured: boolean;
+  replyTo: string;
+  authFrom: string;
+  hookConfigured: boolean;
+}
+
+export async function smtpStatus(env: Env): Promise<SmtpStatusView> {
+  const host = (await secretValue(env, "SMTP_HOST")).trim();
+  const port = (await secretValue(env, "SMTP_PORT")).trim() || "587";
+  const username = (await secretValue(env, "SMTP_USERNAME")).trim();
+  const password = (await secretValue(env, "SMTP_PASSWORD")).trim();
+  const from = (await secretValue(env, "SMTP_FROM")).trim() || DEFAULT_SMTP_FROM;
+  const leadSender =
+    (await secretValue(env, "LEAD_FROM")).trim() ||
+    (await secretValue(env, "EMAIL_FROM")).trim() ||
+    DEFAULT_EMAIL_FROM;
+  const authFrom =
+    (await secretValue(env, "AUTH_EMAIL_FROM")).trim() ||
+    (await secretValue(env, "EMAIL_FROM")).trim() ||
+    leadSender;
+  const replyTo = (await secretValue(env, "EMAIL_REPLY_TO")).trim() || DEFAULT_REPLY_TO;
+  const leadRecipient = (await secretValue(env, "LEAD_NOTIFY_TO")).trim() || DEFAULT_LEAD_TO;
+  const managementToken = (await secretValue(env, "SUPABASE_MANAGEMENT_TOKEN")).trim();
+  const hookSecret = (await secretValue(env, "SEND_EMAIL_HOOK_SECRET")).trim();
+  return {
+    host,
+    port,
+    username,
+    from,
+    configured: Boolean(host && username && password),
+    passwordConfigured: Boolean(password),
+    managementTokenConfigured: Boolean(managementToken),
+    leadSender,
+    leadRecipient,
+    leadTransportConfigured: Boolean(env.LEAD_EMAIL || env.BREVO_API_KEY),
+    replyTo,
+    authFrom,
+    hookConfigured: Boolean(hookSecret),
+  };
+}
+
+function supabaseProjectRef(env: Env): string {
+  const explicit = (env.SUPABASE_PROJECT_REF ?? "").trim();
+  if (/^[a-z0-9]{10,40}$/i.test(explicit)) return explicit;
+  try {
+    const host = new URL(env.SUPABASE_URL ?? "").hostname;
+    const match = /^([a-z0-9-]+)\.supabase\.co$/i.exec(host);
+    if (match) return match[1];
+  } catch {
+    // report below
+  }
+  return "";
+}
+
+/**
+ * Applies the vault SMTP settings to Supabase Auth's custom SMTP mailer.
+ * Supabase PATCH validates the full mailer block; partial patches wipe fields,
+ * so preserve every smtp_* value currently configured and override it.
+ */
+export async function applySmtpToSupabaseAuth(
+  env: Env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; message: string; status: SmtpStatusView }> {
+  const status = await smtpStatus(env);
+  const password = (await secretValue(env, "SMTP_PASSWORD")).trim();
+  if (!status.host || !status.username || !password) {
+    throw new AdminConfigError(
+      "SMTP_NOT_CONFIGURED",
+      "Save SMTP host, login, and password in the vault first.",
+      400,
+    );
+  }
+  const portNumber = Number(status.port);
+  if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+    throw new AdminConfigError("SMTP_PORT_INVALID", "SMTP port must be a number from 1 to 65535.");
+  }
+  if (!/^[^\s@]{1,128}@[^\s@]{1,128}\.[^\s@]{2,}$/.test(status.from)) {
+    throw new AdminConfigError("SMTP_FROM_INVALID", "SMTP sender must be a valid email address.");
+  }
+  const token = (await secretValue(env, "SUPABASE_MANAGEMENT_TOKEN")).trim();
+  if (!token) {
+    throw new AdminConfigError(
+      "SUPABASE_MANAGEMENT_TOKEN_MISSING",
+      "Save SUPABASE_MANAGEMENT_TOKEN in the vault to apply SMTP to sign-in mail.",
+      400,
+    );
+  }
+  const projectRef = supabaseProjectRef(env);
+  if (!projectRef) {
+    throw new AdminConfigError(
+      "SUPABASE_PROJECT_REF_MISSING",
+      "Could not determine the Supabase project ref from SUPABASE_URL.",
+      400,
+    );
+  }
+  const base = `https://api.supabase.com/v1/projects/${encodeURIComponent(projectRef)}/config/auth`;
+  const authHeaders = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
+  let current: Record<string, unknown> = {};
+  try {
+    const res = await fetchImpl(base, { headers: authHeaders });
+    if (!res.ok) {
+      throw new AdminConfigError(
+        "SUPABASE_AUTH_CONFIG_READ_FAILED",
+        `Supabase rejected the management token (${res.status}).`,
+        502,
+      );
+    }
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    current = body && typeof body === "object" ? body : {};
+  } catch (error) {
+    if (error instanceof AdminConfigError) throw error;
+    throw new AdminConfigError(
+      "SUPABASE_UNREACHABLE",
+      "Could not reach the Supabase Management API.",
+      502,
+    );
+  }
+  const hookSecret = (await secretValue(env, "SEND_EMAIL_HOOK_SECRET")).trim();
+  const mailer: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (
+      key.startsWith("smtp_") ||
+      key === "rate_limit_email_sent" ||
+      key.startsWith("hook_send_email_")
+    ) {
+      mailer[key] = value;
+    }
+  }
+  mailer.smtp_host = status.host;
+  mailer.smtp_port = String(portNumber);
+  mailer.smtp_user = status.username;
+  mailer.smtp_pass = password;
+  mailer.smtp_admin_email = status.from;
+  mailer.smtp_sender_name = "Keres";
+  if (mailer.rate_limit_email_sent === undefined) mailer.rate_limit_email_sent = 30;
+  if (hookSecret) {
+    const hookUri =
+      (await secretValue(env, "AUTH_HOOK_URI")).trim() ||
+      (env.PUBLIC_ORIGIN?.trim().replace(/\/+$/, "") || "https://api.keresruntime.com") +
+        "/v1/auth/send-email";
+    mailer.hook_send_email_enabled = true;
+    mailer.hook_send_email_uri = hookUri;
+    mailer.hook_send_email_secrets = hookSecret;
+  }
+  let patch: Response;
+  try {
+    patch = await fetchImpl(base, {
+      method: "PATCH",
+      headers: authHeaders,
+      body: JSON.stringify(mailer),
+    });
+  } catch {
+    throw new AdminConfigError(
+      "SUPABASE_UNREACHABLE",
+      "Supabase did not answer the SMTP update.",
+      502,
+    );
+  }
+  if (!patch.ok) {
+    throw new AdminConfigError(
+      "SUPABASE_SMTP_UPDATE_FAILED",
+      `Supabase rejected the SMTP settings (${patch.status}).`,
+      502,
+    );
+  }
+  // Confirm the non-secret fields after the one-minute propagation window
+  // starts; the dashboard polls status again if it is still settling.
+  let verified = true;
+  try {
+    const check = await fetchImpl(base, { headers: authHeaders });
+    if (check.ok) {
+      const body = (await check.json().catch(() => ({}))) as Record<string, unknown>;
+      verified =
+        String(body.smtp_host ?? "") === status.host &&
+        String(body.smtp_port ?? "") === String(portNumber) &&
+        String(body.smtp_user ?? "") === status.username &&
+        String(body.smtp_admin_email ?? "") === status.from &&
+        (!hookSecret || body.hook_send_email_enabled === true);
+    }
+  } catch {
+    verified = false;
+  }
+  await audit(env, {
+    action: "smtp.apply",
+    target: "supabase-auth",
+    detail: {
+      host: status.host,
+      port: String(portNumber),
+      user: status.username,
+      from: status.from,
+      verified,
+    },
+  });
+  invalidateVaultCache();
+  return {
+    ok: true,
+    message: verified
+      ? "Email settings applied to sign-in mail (SMTP + Reply-To Send Email Hook). Supabase may take about a minute to propagate."
+      : "Email settings sent to Supabase, but the immediate readback did not match yet. Check again shortly.",
+    status,
+  };
 }

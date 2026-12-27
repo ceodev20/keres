@@ -1,7 +1,7 @@
 # Keres Browser — MCP API
 
-**Version:** 1.1
-**Changelog:** 1.1 adds `workflow_list` / `workflow_get` / `workflow_replay`, `browser_double_click`, `browser_activate_page`, `browser_upload`, `browser_clipboard_read` / `browser_clipboard_write`. All additive.
+**Version:** 1.2
+**Changelog:** 1.1 adds `workflow_list` / `workflow_get` / `workflow_replay`, `browser_double_click`, `browser_activate_page`, `browser_upload`, `browser_clipboard_read` / `browser_clipboard_write`. 1.2 (ADR-100) adds the user-granted workflow authoring surface: `workflow_capabilities`, `workflow_create`, `workflow_plan` + `workflow_job_*`, `workflow_revisions/get_revision/export/import/delete/diff`, draft/step CRUD + `workflow_draft_verify/try/diagnose/save/undo/restore/focus`, `workflow_promote_*`, capture (`workflow_capture_start/pause/resume/stop/status`), task/schedule tools, watch tools and sandboxed `workspace_file_*` tools. All additive; the UI-side toggle is `mcp.workflowAuthoring`.
 **Status:** Implemented (Stage 11)
 **Date:** August 2026
 **Implementation:** `src-tauri/src/mcp/` (core), `src-tauri/src/mcp_app.rs` (lifecycle)
@@ -104,21 +104,21 @@ Locator types: `css`, `xpath`, `text{text,exact?}`, `role{role,name?}`, `label`,
 
 ### Standard tier (interaction)
 
-| Tool                                                                                                                    | Arguments                                                                                                                                           |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `browser_open{profileId}`                                                                                               | Launch if needed + bind MCP-owned session; refuses to adopt desktop-user sessions                                                                   |
-| `browser_close{sessionId}`                                                                                              | Close MCP-owned session                                                                                                                             |
-| `browser_new_page{sessionId}` / `browser_close_page{sessionId,pageId}`                                                  | Tab lifecycle                                                                                                                                       |
-| `browser_activate_page{sessionId,pageId}`                                                                               | Bring a tab to the front (recorder `tabSwitch`)                                                                                                     |
-| `workflow_replay{recordingId,sessionId,pageId?,variables?,returnVariables?}`                                            | Server-side replay in an MCP-owned session of the same profile; deterministic (no model repair); extracted values return only via `returnVariables` |
-| `browser_navigate{sessionId,url,waitUntil?}`                                                                            | http/https only; `COMMIT/DOM_CONTENT_LOADED/LOAD/network_idle`                                                                                      |
-| `browser_back/forward/reload{sessionId}`                                                                                | History                                                                                                                                             |
-| `browser_click{target,clickCount?}`, `browser_fill{target,value}`, `browser_type{target,text}`, `browser_hover{target}` | Element actions (`clickCount` is NOT a real double-click — see below)                                                                               |
-| `browser_double_click{target}`                                                                                          | Real `dblclick` event (recorder `doubleClick`)                                                                                                      |
-| `browser_press{key,target?}`                                                                                            | Element-level, or page-level down+up when target omitted                                                                                            |
-| `browser_select_option{target,values[]}`                                                                                | `<select>` handling                                                                                                                                 |
-| `browser_scroll{x,y}`                                                                                                   | Pixel scroll                                                                                                                                        |
-| `browser_wait{…exactly one of selector+state, urlGlob/urlContains/urlExact, loadState, function, ms}`                   | Bounded waits                                                                                                                                       |
+| Tool                                                                                                                    | Arguments                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `browser_open{profileId}`                                                                                               | Launch if needed + bind MCP-owned session; refuses to adopt desktop-user sessions                                                                                                                                      |
+| `browser_close{sessionId}`                                                                                              | Close MCP-owned session                                                                                                                                                                                                |
+| `browser_new_page{sessionId}` / `browser_close_page{sessionId,pageId}`                                                  | Tab lifecycle                                                                                                                                                                                                          |
+| `browser_activate_page{sessionId,pageId}`                                                                               | Bring a tab to the front (recorder `tabSwitch`)                                                                                                                                                                        |
+| `workflow_replay{recordingId,sessionId,pageId?,variables?,returnVariables?,allowKeresAi?}`                              | Server-side replay in an MCP-owned session of the same profile; extracts return only via `returnVariables`; authority applies per step; AI steps need `allowKeresAi` plus a connected provider and the authoring grant |
+| `browser_navigate{sessionId,url,waitUntil?}`                                                                            | http/https only; `COMMIT/DOM_CONTENT_LOADED/LOAD/network_idle`                                                                                                                                                         |
+| `browser_back/forward/reload{sessionId}`                                                                                | History                                                                                                                                                                                                                |
+| `browser_click{target,clickCount?}`, `browser_fill{target,value}`, `browser_type{target,text}`, `browser_hover{target}` | Element actions (`clickCount` is NOT a real double-click — see below)                                                                                                                                                  |
+| `browser_double_click{target}`                                                                                          | Real `dblclick` event (recorder `doubleClick`)                                                                                                                                                                         |
+| `browser_press{key,target?}`                                                                                            | Element-level, or page-level down+up when target omitted                                                                                                                                                               |
+| `browser_select_option{target,values[]}`                                                                                | `<select>` handling                                                                                                                                                                                                    |
+| `browser_scroll{x,y}`                                                                                                   | Pixel scroll                                                                                                                                                                                                           |
+| `browser_wait{…exactly one of selector+state, urlGlob/urlContains/urlExact, loadState, function, ms}`                   | Bounded waits                                                                                                                                                                                                          |
 
 ### Advanced tier (privileged browser data / code)
 
@@ -140,6 +140,33 @@ Locator types: `css`, `xpath`, `text{text,exact?}`, `role{role,name?}`, `label`,
 
 Engine variants are explicit: opening a profile configured for Camoufox never silently
 switches engines; unresolvable variants surface `ENGINE_VARIANT_UNAVAILABLE`.
+
+## 5b. Workflow authoring (ADR-100, requires user grant)
+
+When `McpSettings.workflowAuthoring` is enabled in Settings → AI access, the server lists the
+workflow authoring tools. The browser preset still caps step capabilities via `WorkflowAuthority`:
+
+- **Discovery:** `workflow_capabilities`, `workflow_list`, `workflow_get`, `workflow_revisions`,
+  `workflow_get_revision`, `workflow_export`, `workflow_diff`.
+- **Planning/jobs:** `workflow_plan` starts a pollable job; `workflow_job_status/wait/cancel`.
+- **Declarative create:** `workflow_create` proves all steps, saves a revision, optionally creates a
+  task/schedule/watch/delivery in one transactional call.
+- **Drafts:** `workflow_draft_begin/open/get/list/update/discard/restore/focus`,
+  `workflow_draft_add_step/update_step/remove_step/move_step/apply_patch/undo`,
+  `workflow_draft_verify/try/diagnose/save`. Every add/update is proved before mutation (Script
+  dry-run; native browser steps live on the bound MCP session; AI/app/notify declared). Failed
+  proof leaves the draft unchanged; proof metadata is server-owned.
+- **Capture:** `workflow_capture_start/pause/resume/stop/status` create a backend draft bound to an
+  MCP-owned session/page; successful `browser_*` operations and tab changes append proven steps;
+  events open Task Studio + the in-page pill.
+- **Promotion:** `workflow_promote_preview/apply`.
+- **Tasks/schedules:** `task_create`, `task_create_from_workflow`, `task_list/get/update/delete/validate/activate/run/cancel/pause/resume/rearm/duplicate/attempts/attempt_get`, `task_set_schedule`, schedule controls and `task_schedule_preview`.
+- **Watches:** `watch_configure/arm/disarm/pause/resume/test/list/status/history/analyze_page`.
+- **Workspace files:** `workspace_file_list/read/write/mkdir/delete` (sandboxed to `ai_files`; delete is Advanced/Fully automate).
+- **Idempotency:** mutating tools accept `idempotencyKey`; results are cached per workspace/connection for 10 minutes.
+- **Proof levels:** `captured_live`, `live_verified`, `dry_run_verified`, `declared`, `unverified`.
+- **Capture drivers:** `agent` (MCP operations are the single source of truth; DOM capture suppressed), `human`, `both`.
+- **Authority:** MCP-authored workflows/tasks carry the connection's preset ceiling and allowed profile; enforced at authoring and by playback. Saved workflow reads stay redacted.
 
 ## 6. Errors
 

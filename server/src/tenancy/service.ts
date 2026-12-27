@@ -23,11 +23,7 @@ import {
   type WorkspaceAvailability,
   type WorkspaceMember,
 } from "./model.js";
-import {
-  sanitizeMetadata,
-  type TenancyAuditEntry,
-  type TenancyStore,
-} from "./store.js";
+import { sanitizeMetadata, type TenancyAuditEntry, type TenancyStore } from "./store.js";
 
 export class TenancyError extends Error {
   constructor(
@@ -111,11 +107,7 @@ export async function authorizeWorkspace(
   if (!org) throw new TenancyError("TENANCY_ORG_NOT_FOUND", "Organization not found.", 404);
   const membership = await store.getMembership(workspace.orgId, accountId);
   if (!membership || membership.status !== "active") {
-    throw new TenancyError(
-      "TENANCY_FORBIDDEN",
-      "You do not have access to this workspace.",
-      403,
-    );
+    throw new TenancyError("TENANCY_FORBIDDEN", "You do not have access to this workspace.", 403);
   }
   let effective: OrgRole;
   let workspaceMember: WorkspaceMember | null = null;
@@ -124,11 +116,7 @@ export async function authorizeWorkspace(
   } else {
     workspaceMember = await store.getWorkspaceMember(workspaceId, accountId);
     if (!workspaceMember) {
-      throw new TenancyError(
-        "TENANCY_FORBIDDEN",
-        "You do not have access to this workspace.",
-        403,
-      );
+      throw new TenancyError("TENANCY_FORBIDDEN", "You do not have access to this workspace.", 403);
     }
     effective = stricterRole(membership.role, workspaceMember.role);
   }
@@ -261,11 +249,7 @@ export class TenancyService {
     return this.viewFor(accountId, access.org, access.role);
   }
 
-  private async viewFor(
-    accountId: string,
-    org: Organization,
-    role: OrgRole,
-  ): Promise<TenancyView> {
+  private async viewFor(accountId: string, org: Organization, role: OrgRole): Promise<TenancyView> {
     const all = await this.store.listWorkspaces(org.orgId);
     const workspaces: Array<{ workspace: Workspace; role: OrgRole }> = [];
     for (const workspace of all) {
@@ -432,12 +416,7 @@ export class TenancyService {
     input: { name?: string; status?: Workspace["status"]; settings?: Record<string, unknown> },
     requestId?: string | null,
   ): Promise<Workspace> {
-    const access = await authorizeWorkspace(
-      this.store,
-      accountId,
-      workspaceId,
-      "workspace.manage",
-    );
+    const access = await authorizeWorkspace(this.store, accountId, workspaceId, "workspace.manage");
     const workspace: Workspace = {
       ...access.workspace,
       name:
@@ -470,16 +449,10 @@ export class TenancyService {
     patch: Partial<WorkspaceAvailability>,
     requestId?: string | null,
   ): Promise<Workspace> {
-    const access = await authorizeWorkspace(
-      this.store,
-      accountId,
-      workspaceId,
-      "workspace.manage",
-    );
+    const access = await authorizeWorkspace(this.store, accountId, workspaceId, "workspace.manage");
     const current = availabilityOf(access.workspace);
     const next: WorkspaceAvailability = { ...DEFAULT_AVAILABILITY, ...current, ...patch };
-    next.mode =
-      next.mode === "scheduled" || next.mode === "paused" ? next.mode : "always";
+    next.mode = next.mode === "scheduled" || next.mode === "paused" ? next.mode : "always";
     next.windows = Array.isArray(next.windows)
       ? next.windows
           .filter(
@@ -537,11 +510,7 @@ export class TenancyService {
   ): Promise<Membership> {
     const access = await authorizeOrg(this.store, accountId, orgId, "member.manage");
     if (role === "owner" && access.role !== "owner") {
-      throw new TenancyError(
-        "TENANCY_FORBIDDEN",
-        "Only an owner can grant ownership.",
-        403,
-      );
+      throw new TenancyError("TENANCY_FORBIDDEN", "Only an owner can grant ownership.", 403);
     }
     const existing = await this.store.getMembership(orgId, targetAccountId);
     const now = this.now();
@@ -608,12 +577,7 @@ export class TenancyService {
     role: OrgRole,
     requestId?: string | null,
   ): Promise<WorkspaceMember> {
-    const access = await authorizeWorkspace(
-      this.store,
-      accountId,
-      workspaceId,
-      "workspace.manage",
-    );
+    const access = await authorizeWorkspace(this.store, accountId, workspaceId, "workspace.manage");
     const orgMember = await this.store.getMembership(access.org.orgId, targetAccountId);
     if (!orgMember || orgMember.status !== "active") {
       throw new TenancyError(
@@ -650,12 +614,7 @@ export class TenancyService {
     targetAccountId: string,
     requestId?: string | null,
   ): Promise<void> {
-    const access = await authorizeWorkspace(
-      this.store,
-      accountId,
-      workspaceId,
-      "workspace.manage",
-    );
+    const access = await authorizeWorkspace(this.store, accountId, workspaceId, "workspace.manage");
     await this.store.deleteWorkspaceMember(workspaceId, targetAccountId);
     await this.audit({
       orgId: access.org.orgId,
@@ -668,10 +627,7 @@ export class TenancyService {
     });
   }
 
-  async listWorkspaceMembers(
-    accountId: string,
-    workspaceId: string,
-  ): Promise<WorkspaceMember[]> {
+  async listWorkspaceMembers(accountId: string, workspaceId: string): Promise<WorkspaceMember[]> {
     await authorizeWorkspace(this.store, accountId, workspaceId, "workspace.read");
     return this.store.listWorkspaceMembers(workspaceId);
   }

@@ -229,6 +229,7 @@ impl From<CreateTaskRequest> for TaskDefinition {
             created_at_ms: now,
             updated_at_ms: now,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         }
     }
 }

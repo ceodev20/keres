@@ -1,5 +1,6 @@
 pub mod alert;
 pub mod app;
+pub mod authoring;
 pub mod automation;
 pub mod backup;
 pub mod cloud;

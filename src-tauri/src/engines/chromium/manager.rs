@@ -136,7 +136,6 @@ impl ChromiumRuntimeManager {
         ))
     }
 
-
     pub fn candidates(&self) -> Vec<ChromiumCandidate> {
         let mut out = Vec::new();
         if let Some(managed) = self.discover_managed() {
@@ -157,7 +156,10 @@ impl ChromiumRuntimeManager {
                     .or_else(|| system_version(&path))
                     .unwrap_or_else(|| "unknown".to_string());
                 let executable = std::fs::canonicalize(&path).unwrap_or(path);
-                if !out.iter().any(|item| PathBuf::from(&item.executable) == executable) {
+                if !out
+                    .iter()
+                    .any(|item| PathBuf::from(&item.executable) == executable)
+                {
                     out.push(ChromiumCandidate {
                         id: "env".to_string(),
                         label: "Configured Chromium".to_string(),
@@ -174,7 +176,10 @@ impl ChromiumRuntimeManager {
                 continue;
             }
             let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-            if out.iter().any(|item| PathBuf::from(&item.executable) == canonical) {
+            if out
+                .iter()
+                .any(|item| PathBuf::from(&item.executable) == canonical)
+            {
                 continue;
             }
             let Some(version) = system_version(&canonical) else {
@@ -217,7 +222,9 @@ impl ChromiumRuntimeManager {
         if normalized == "env" {
             let path = std::env::var_os("KERES_CHROMIUM_PATH")
                 .map(PathBuf::from)
-                .ok_or_else(|| KeresError::engine_runtime_unavailable("KERES_CHROMIUM_PATH is not set"))?;
+                .ok_or_else(|| {
+                    KeresError::engine_runtime_unavailable("KERES_CHROMIUM_PATH is not set")
+                })?;
             if !path.is_file() {
                 return Err(KeresError::engine_runtime_unavailable(
                     "the configured Chromium executable does not exist",
@@ -394,35 +401,102 @@ fn system_chromium_entries() -> Vec<(&'static str, &'static str, PathBuf)> {
         };
         if let Some(local) = env::var_os("LOCALAPPDATA") {
             let base = PathBuf::from(local);
-            push("chrome", "Google Chrome", base.join("Google").join("Chrome").join("Application"), "chrome.exe");
-            push("edge", "Microsoft Edge", base.join("Microsoft").join("Edge").join("Application"), "msedge.exe");
-            push("chromium", "Chromium", base.join("Chromium").join("Application"), "chrome.exe");
-            push("brave", "Brave", base.join("BraveSoftware").join("Brave-Browser").join("Application"), "brave.exe");
+            push(
+                "chrome",
+                "Google Chrome",
+                base.join("Google").join("Chrome").join("Application"),
+                "chrome.exe",
+            );
+            push(
+                "edge",
+                "Microsoft Edge",
+                base.join("Microsoft").join("Edge").join("Application"),
+                "msedge.exe",
+            );
+            push(
+                "chromium",
+                "Chromium",
+                base.join("Chromium").join("Application"),
+                "chrome.exe",
+            );
+            push(
+                "brave",
+                "Brave",
+                base.join("BraveSoftware")
+                    .join("Brave-Browser")
+                    .join("Application"),
+                "brave.exe",
+            );
         }
         for var in ["PROGRAMFILES", "PROGRAMFILES(X86)"] {
             if let Some(program_files) = env::var_os(var) {
                 let base = PathBuf::from(program_files);
-                push("chrome", "Google Chrome", base.join("Google").join("Chrome").join("Application"), "chrome.exe");
-                push("edge", "Microsoft Edge", base.join("Microsoft").join("Edge").join("Application"), "msedge.exe");
-                push("brave", "Brave", base.join("BraveSoftware").join("Brave-Browser").join("Application"), "brave.exe");
+                push(
+                    "chrome",
+                    "Google Chrome",
+                    base.join("Google").join("Chrome").join("Application"),
+                    "chrome.exe",
+                );
+                push(
+                    "edge",
+                    "Microsoft Edge",
+                    base.join("Microsoft").join("Edge").join("Application"),
+                    "msedge.exe",
+                );
+                push(
+                    "brave",
+                    "Brave",
+                    base.join("BraveSoftware")
+                        .join("Brave-Browser")
+                        .join("Application"),
+                    "brave.exe",
+                );
             }
         }
     }
 
     #[cfg(target_os = "macos")]
     {
-        entries.push(("chrome", "Google Chrome", PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")));
-        entries.push(("edge", "Microsoft Edge", PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")));
-        entries.push(("chromium", "Chromium", PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium")));
-        entries.push(("brave", "Brave", PathBuf::from("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser")));
+        entries.push((
+            "chrome",
+            "Google Chrome",
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ));
+        entries.push((
+            "edge",
+            "Microsoft Edge",
+            PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        ));
+        entries.push((
+            "chromium",
+            "Chromium",
+            PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        ));
+        entries.push((
+            "brave",
+            "Brave",
+            PathBuf::from("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ));
     }
 
     #[cfg(target_os = "linux")]
     {
         for (id, label, names) in [
-            ("chrome", "Google Chrome", &["google-chrome", "google-chrome-stable"][..]),
-            ("chromium", "Chromium", &["chromium", "chromium-browser"][..]),
-            ("edge", "Microsoft Edge", &["microsoft-edge", "microsoft-edge-stable"][..]),
+            (
+                "chrome",
+                "Google Chrome",
+                &["google-chrome", "google-chrome-stable"][..],
+            ),
+            (
+                "chromium",
+                "Chromium",
+                &["chromium", "chromium-browser"][..],
+            ),
+            (
+                "edge",
+                "Microsoft Edge",
+                &["microsoft-edge", "microsoft-edge-stable"][..],
+            ),
             ("brave", "Brave", &["brave-browser", "brave"][..]),
         ] {
             for name in names {

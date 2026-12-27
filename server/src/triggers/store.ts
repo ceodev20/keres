@@ -6,7 +6,10 @@ import type { TaskTrigger, TriggerEvent, TriggerEventStatus, TriggerSampleField 
 type Row = Record<string, unknown>;
 
 export interface TriggerStore {
-  list(accountId: string, filters?: { workspaceId?: string; taskId?: string }): Promise<TaskTrigger[]>;
+  list(
+    accountId: string,
+    filters?: { workspaceId?: string; taskId?: string },
+  ): Promise<TaskTrigger[]>;
   get(accountId: string, triggerId: string): Promise<TaskTrigger | null>;
   getById(triggerId: string): Promise<TaskTrigger | null>;
   getByProviderTriggerId(provider: string, providerTriggerId: string): Promise<TaskTrigger | null>;
@@ -17,10 +20,17 @@ export interface TriggerStore {
   recordEvent(event: TriggerEvent): Promise<boolean>;
   updateEvent(event: TriggerEvent): Promise<void>;
   listEvents(triggerId: string, limit: number): Promise<TriggerEvent[]>;
-  updateSample(triggerId: string, fields: TriggerSampleField[], payload: unknown, atMs: number): Promise<void>;
+  updateSample(
+    triggerId: string,
+    fields: TriggerSampleField[],
+    payload: unknown,
+    atMs: number,
+  ): Promise<void>;
   updateStatus(
     triggerId: string,
-    patch: Partial<Pick<TaskTrigger, "state" | "enabled" | "lastEventAtMs" | "lastError" | "updatedAtMs">>,
+    patch: Partial<
+      Pick<TaskTrigger, "state" | "enabled" | "lastEventAtMs" | "lastError" | "updatedAtMs">
+    >,
   ): Promise<void>;
 }
 
@@ -42,7 +52,8 @@ function triggerFromRow(row: Row): TaskTrigger {
     providerSlug: String(row.provider_slug ?? ""),
     providerEventName: String(row.provider_event_name ?? ""),
     connectedAccountId: String(row.connected_account_id ?? ""),
-    config: row.config && typeof row.config === "object" ? (row.config as Record<string, unknown>) : {},
+    config:
+      row.config && typeof row.config === "object" ? (row.config as Record<string, unknown>) : {},
     publicId: String(row.public_id ?? ""),
     publicTokenHash: String(row.public_token_hash ?? ""),
     signingSecretCipher: String(row.signing_secret_cipher ?? ""),
@@ -259,7 +270,10 @@ export class SupabaseTriggerStore implements TriggerStore {
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
-    return fetch(`${this.base()}${path}`, { ...init, headers: { ...this.headers(), ...(init.headers ?? {}) } });
+    return fetch(`${this.base()}${path}`, {
+      ...init,
+      headers: { ...this.headers(), ...(init.headers ?? {}) },
+    });
   }
 
   private async rows(path: string): Promise<Row[]> {
@@ -274,7 +288,8 @@ export class SupabaseTriggerStore implements TriggerStore {
       "order=updated_at_ms.desc",
       "limit=200",
     ];
-    if (filters.workspaceId) params.push(`workspace_id=eq.${encodeURIComponent(filters.workspaceId)}`);
+    if (filters.workspaceId)
+      params.push(`workspace_id=eq.${encodeURIComponent(filters.workspaceId)}`);
     if (filters.taskId) params.push(`task_id=eq.${encodeURIComponent(filters.taskId)}`);
     return (await this.rows(`/keres_task_triggers?${params.join("&")}`)).map(triggerFromRow);
   }
@@ -381,7 +396,11 @@ export class SupabaseTriggerStore implements TriggerStore {
       {
         method: "PATCH",
         headers: { prefer: "return=minimal" },
-        body: JSON.stringify({ sample_fields: fields, sample_payload: payload, sample_at_ms: atMs }),
+        body: JSON.stringify({
+          sample_fields: fields,
+          sample_payload: payload,
+          sample_at_ms: atMs,
+        }),
       },
     );
     if (!res.ok) throw new Error(`trigger_store_failed ${res.status}`);

@@ -716,8 +716,8 @@ mod tests {
             headless: Some(true),
             startup_url: Some("https://example.com".to_string()),
             auto_restart: None,
-                chromium_browser: None,
-            };
+            chromium_browser: None,
+        };
         let descriptor = manager.create(&request).unwrap();
         assert_eq!(descriptor.engine, ProfileEngine::Chromium);
         assert_eq!(descriptor.environment, ProfileEnvironment::Private);
@@ -746,8 +746,8 @@ mod tests {
             headless: None,
             startup_url: None,
             auto_restart: None,
-                chromium_browser: None,
-            };
+            chromium_browser: None,
+        };
         let descriptor = manager.create(&request).unwrap();
         let environment = manager.environments.get(&descriptor.id).unwrap();
         assert_eq!(environment.os.device_class, "mobile");
@@ -770,8 +770,8 @@ mod tests {
             headless: None,
             startup_url: None,
             auto_restart: None,
-                chromium_browser: None,
-            };
+            chromium_browser: None,
+        };
         let error = manager.create(&request).unwrap_err();
         assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
         // The half-created profile is rolled back.
@@ -789,7 +789,7 @@ mod tests {
             name: "x".to_string(),
             startup_url: Some("file:///etc/passwd".to_string()),
             ..Default::default()
-            };
+        };
         assert_eq!(
             manager.create(&bad_url).unwrap_err().code,
             "INVALID_PROFILE"
@@ -847,7 +847,7 @@ mod tests {
             engine: Some(ProfileEngine::Gecko),
             headless: Some(true),
             ..Default::default()
-            };
+        };
         let updated = manager.update(&created.id, &request).unwrap();
         assert_eq!(updated.name, "Ads");
         assert_eq!(updated.engine, ProfileEngine::Gecko);
@@ -863,7 +863,7 @@ mod tests {
             name: "x".to_string(),
             startup_url: Some("https://example.com".to_string()),
             ..Default::default()
-            };
+        };
         let created = manager.create(&request).unwrap();
         assert!(created.startup_url.is_some());
         let updated = manager
@@ -872,7 +872,7 @@ mod tests {
                 &UpdateProfileRequest {
                     clear_startup_url: Some(true),
                     ..Default::default()
-            },
+                },
             )
             .unwrap();
         assert!(updated.startup_url.is_none());
@@ -889,7 +889,7 @@ mod tests {
                 &UpdateProfileRequest {
                     name: Some("Renamed".to_string()),
                     ..Default::default()
-            },
+                },
             )
             .unwrap_err();
         assert_eq!(error.code, "PROFILE_ACTIVE");
@@ -970,7 +970,7 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             ..Default::default()
-            };
+        };
         let created = manager.create(&request).unwrap();
         let launched = manager.launch(&created.id).unwrap();
         let runtime_id = launched.runtime_id.clone().unwrap();
@@ -1003,7 +1003,7 @@ mod tests {
             engine: Some(ProfileEngine::Gecko),
             network: Some(network),
             ..Default::default()
-            };
+        };
         let created = manager.create(&request).unwrap();
         let error = manager.launch(&created.id).unwrap_err();
         assert_eq!(error.code, "NETWORK_PROXY_UNSUPPORTED");
@@ -1024,7 +1024,7 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(network),
             ..Default::default()
-            };
+        };
         let created = manager.create(&request).unwrap();
         let error = manager.launch(&created.id).unwrap_err();
         assert_eq!(error.code, "NETWORK_CREDENTIAL_NOT_FOUND");
@@ -1043,7 +1043,7 @@ mod tests {
                 dns_mode: crate::profile::model::DnsMode::Automatic,
             }),
             ..Default::default()
-            };
+        };
         let error = manager.create(&request).unwrap_err();
         assert_eq!(error.code, "NETWORK_CONFIGURATION_INVALID");
     }
@@ -1056,13 +1056,13 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             ..Default::default()
-            };
+        };
         let direct = CreateProfileRequest {
             name: "Direct".to_string(),
             engine: Some(ProfileEngine::Chromium),
             network: None,
             ..Default::default()
-            };
+        };
         let a = manager.create(&proxied).unwrap();
         let b = manager.create(&direct).unwrap();
         let launched_a = manager.launch(&a.id).unwrap();

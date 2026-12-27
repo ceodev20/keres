@@ -162,9 +162,7 @@ export function WatchCsvOptions({
                   <input
                     type="checkbox"
                     checked={column.enabled}
-                    onChange={(event) =>
-                      updateColumn(index, { enabled: event.target.checked })
-                    }
+                    onChange={(event) => updateColumn(index, { enabled: event.target.checked })}
                     aria-label={`Include ${column.header}`}
                   />
                   <Input

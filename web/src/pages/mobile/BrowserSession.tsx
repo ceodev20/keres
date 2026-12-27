@@ -65,7 +65,8 @@ function cloudBootTitle(phase: string): string {
 }
 
 function cloudBootNote(phase: string): string {
-  if (phase === "previous_save") return "Your previous browser is still saving. Opening as soon as it finishes.";
+  if (phase === "previous_save")
+    return "Your previous browser is still saving. Opening as soon as it finishes.";
   if (phase === "browser_starting") return "Opening your saved profile in the browser.";
   if (phase === "bundle_installed" || phase === "bundle_downloaded" || phase === "core_ready") {
     return "Loading your saved profile and sign-ins.";
@@ -403,15 +404,13 @@ export function BrowserSession() {
         }
         if (status.streamAvailable === false) {
           setError(
-            status.streamErrorMessage || "The remote browser is not available. Start a new session.",
+            status.streamErrorMessage ||
+              "The remote browser is not available. Start a new session.",
           );
           setState("error");
           return;
         }
-        if (
-          selkiesStreamUrl &&
-          (status.phase === "ready" || status.phase === "connected")
-        ) {
+        if (selkiesStreamUrl && (status.phase === "ready" || status.phase === "connected")) {
           setSelkiesReady(true);
         }
       } catch (cause) {
@@ -435,9 +434,7 @@ export function BrowserSession() {
   useEffect(() => {
     if (!login || state === "connected" || state === "error") return;
     const timer = window.setTimeout(() => {
-      setError(
-        "The cloud browser did not finish starting in time. Start a new session.",
-      );
+      setError("The cloud browser did not finish starting in time. Start a new session.");
       setState("error");
     }, 250_000);
     return () => window.clearTimeout(timer);
@@ -1094,7 +1091,15 @@ export function BrowserSession() {
           .catch(() => undefined);
       }
     };
-  }, [machine, profile, initialUrl, attempt, applyDesktopScale, releaseModifiers, closeKeyboardInput]);
+  }, [
+    machine,
+    profile,
+    initialUrl,
+    attempt,
+    applyDesktopScale,
+    releaseModifiers,
+    closeKeyboardInput,
+  ]);
 
   useEffect(() => {
     if (state !== "connected" || !controlReady) return;
@@ -1124,7 +1129,6 @@ export function BrowserSession() {
         };
         scrollInfoRef.current = next;
         setScrollInfo(next);
-
       }
     };
     void poll();
@@ -1511,10 +1515,7 @@ export function BrowserSession() {
     layer.addEventListener("lostpointercapture", onLostPointerCapture);
     layer.addEventListener("contextmenu", onContextMenu);
     layer.addEventListener("dragstart", onDragStart);
-    
-    
-    
-    
+
     return () => {
       layer.removeEventListener("pointerdown", onDown);
       layer.removeEventListener("pointermove", onMove);
@@ -1871,8 +1872,7 @@ export function BrowserSession() {
       if (!saved) {
         closingRef.current = false;
         const message =
-          failure ||
-          "Cloud did not confirm that your profile was saved. Try saving again.";
+          failure || "Cloud did not confirm that your profile was saved. Try saving again.";
         setCloseRetryAvailable(retryAvailable);
         setCloseFailed(true);
         setCloseError(message);
@@ -2022,9 +2022,7 @@ export function BrowserSession() {
               <>
                 <div className="spinner" />
                 <p>{closingMessage}</p>
-                {saveProgress ? (
-                  <p className="session-saving-note">Step: {saveProgress}</p>
-                ) : null}
+                {saveProgress ? <p className="session-saving-note">Step: {saveProgress}</p> : null}
                 <p className="session-saving-note">
                   Keep this screen open. The next launch will use this saved profile.
                 </p>
@@ -2296,9 +2294,7 @@ export function BrowserSession() {
             <>
               <div className="spinner" />
               <p>{closingMessage}</p>
-              {saveProgress ? (
-                <p className="session-saving-note">Step: {saveProgress}</p>
-              ) : null}
+              {saveProgress ? <p className="session-saving-note">Step: {saveProgress}</p> : null}
               <p className="session-saving-note">
                 Keep this screen open. The next launch will use this saved profile.
               </p>

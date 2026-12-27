@@ -19,12 +19,50 @@ import type {
   CloudWorkspaceSettings,
   TaskDefinition,
 } from "../types";
-import { activateTask, clearSchedule, deleteTask, duplicateTask, getTask, listTasks, pauseSchedule } from "./task";
+import {
+  activateTask,
+  clearSchedule,
+  deleteTask,
+  duplicateTask,
+  getTask,
+  listTasks,
+  pauseSchedule,
+} from "./task";
 import { getHumanRecording } from "./humanRecording";
 import { getWorkflow } from "./workflow";
+import { cloudUsesManagedChromium, profileBrowserLabel } from "../lib/engines";
 import { useProfileStore } from "../stores/profileStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 
+/** One-time confirmation when Cloud will substitute Keres Chromium for a
+ * desktop-only browser choice such as Microsoft Edge. */
+export function confirmCloudBrowserFallback(profileId: string): void {
+  const profile = useProfileStore.getState().profiles.find((item) => item.id === profileId);
+  if (!profile || !cloudUsesManagedChromium(profile)) return;
+  const storageKey = `keres.cloud.managedChromium.${profileId}`;
+  try {
+    if (window.sessionStorage.getItem(storageKey) === "1") return;
+  } catch {
+    /* storage unavailable; ask every time */
+  }
+  const local = profileBrowserLabel(profile);
+  const proceed =
+    typeof window === "undefined" || typeof window.confirm !== "function"
+      ? true
+      : window.confirm(
+          `${local} is desktop-only. Cloud will run this profile with Keres Chromium instead. Your local browser choice stays unchanged.\n\nContinue in Cloud?`,
+        );
+  if (!proceed) {
+    throw new Error(
+      `Cloud run cancelled. Switch this profile's browser to Keres Chromium to avoid this notice.`,
+    );
+  }
+  try {
+    window.sessionStorage.setItem(storageKey, "1");
+  } catch {
+    /* ignore */
+  }
+}
 
 /** Resolve the local browser profile a cloud task must run with. */
 export async function cloudProfileForTask(taskId: string): Promise<string> {
@@ -90,7 +128,9 @@ export function getCloudSettings(workspaceId?: string): Promise<CloudWorkspaceSe
 }
 
 export function updateCloudSettings(
-  input: Partial<Pick<CloudWorkspaceSettings, "maxJobMinutes" | "browserSessionMinutes" | "defaultProfileId">>,
+  input: Partial<
+    Pick<CloudWorkspaceSettings, "maxJobMinutes" | "browserSessionMinutes" | "defaultProfileId">
+  >,
   workspaceId?: string,
 ): Promise<CloudWorkspaceSettings> {
   return invoke("cloud_update_settings", {
@@ -157,6 +197,7 @@ export function removeCloud(machineId: string, workspaceId?: string): Promise<vo
 }
 
 export function runTaskInCloud(taskId: string, profileGroupId: string): Promise<CloudJob> {
+  confirmCloudBrowserFallback(profileGroupId);
   return invoke("cloud_run_now", {
     taskId,
     profileGroupId,

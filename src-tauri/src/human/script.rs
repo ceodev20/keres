@@ -109,7 +109,10 @@ use crate::errors::{ErrorCategory, KeresError};
 /// replay runs them without model calls. Additive: v1-v9 keep their meaning.
 /// v11 (Dec-26): fresh account-credential primitives. Unlike random_*,
 /// these use OS entropy per call so a registration loop gets new values.
-pub const SCRIPT_PRIMITIVES_VERSION: u32 = 11;
+/// v12 (Dec-26): sandboxed media primitives - `tts_generate` (online Edge
+/// TTS + karaoke ASS) and `render_timeline` (private FFmpeg render with
+/// transitions, captions and ducked music). Additive: v1-v11 keep meaning.
+pub const SCRIPT_PRIMITIVES_VERSION: u32 = 12;
 
 /// Oldest recipe version this runtime still executes. v2 only ADDED
 /// primitives, so v1 recipes keep their exact meaning and must not be
@@ -214,6 +217,9 @@ pub struct ScriptCtx {
     /// The connected recording page. Present for replay and for authoring
     /// when the recorder has a live page; absent in hermetic/custom callers.
     pub browser: Option<BrowserContext>,
+    /// Media services (FFmpeg tools dir + TTS provider), injected by hosts
+    /// that own storage. Absent in hermetic tests unless media is under test.
+    pub media: Option<Arc<crate::media::MediaRuntime>>,
     http_used: AtomicU32,
     rng: Mutex<StdRng>,
     /// HTML bodies fetched during this execution. The authoring proof uses
@@ -238,6 +244,7 @@ impl ScriptCtx {
             dry_run: false,
             browser_effects: true,
             browser: None,
+            media: None,
             http_used: AtomicU32::new(0),
             rng: Mutex::new(StdRng::seed_from_u64(seed)),
             documents: Mutex::new(Vec::new()),
@@ -290,6 +297,11 @@ impl ScriptCtx {
 
     pub fn with_browser(mut self, browser: BrowserContext) -> Self {
         self.browser = Some(browser);
+        self
+    }
+
+    pub fn with_media(mut self, media: Arc<crate::media::MediaRuntime>) -> Self {
+        self.media = Some(media);
         self
     }
 }
@@ -1739,6 +1751,7 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
     register_data(&mut engine);
     register_documents(&mut engine, &ctx);
     register_images(&mut engine, &ctx);
+    register_media(&mut engine, &ctx);
     register_html(&mut engine);
     register_text_tools(&mut engine);
     register_numbers(&mut engine);
@@ -2026,6 +2039,239 @@ fn register_paths(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
                 key(a).cmp(&key(b))
             });
             Ok(Dynamic::from(rows))
+        },
+    );
+}
+
+fn media_runtime(files: &ScriptCtx) -> Result<Arc<crate::media::MediaRuntime>, Box<EvalAltResult>> {
+    files.media.as_ref().cloned().ok_or_else(|| {
+        runtime_error("media primitives are not configured for this run".to_string())
+    })
+}
+
+fn media_input(
+    files: &ScriptCtx,
+    path: &str,
+    label: &str,
+    allow_missing: bool,
+) -> Result<PathBuf, Box<EvalAltResult>> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(runtime_error(format!("{label} path is empty")));
+    }
+    let target = resolve_sandboxed(&files.files_root, trimmed)
+        .map_err(|error| runtime_error(format!("unreadable {label} path: {error}")))?;
+    if target.exists() {
+        if !target.is_file() {
+            return Err(runtime_error(format!("{label} '{trimmed}' is not a file")));
+        }
+    } else if !allow_missing {
+        return Err(runtime_error(format!(
+            "{label} '{trimmed}' does not exist in the script workspace"
+        )));
+    }
+    Ok(target)
+}
+
+fn media_output(
+    files: &ScriptCtx,
+    path: &str,
+    extension: &str,
+    label: &str,
+) -> Result<PathBuf, Box<EvalAltResult>> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(runtime_error(format!("{label} path is empty")));
+    }
+    let target = resolve_sandboxed(&files.files_root, trimmed)
+        .map_err(|error| runtime_error(format!("unwritable {label} path: {error}")))?;
+    let extension_ok = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.eq_ignore_ascii_case(extension))
+        .unwrap_or(false);
+    if !extension_ok {
+        return Err(runtime_error(format!(
+            "{label} path must end in .{extension}"
+        )));
+    }
+    if target.exists() && !target.is_file() {
+        return Err(runtime_error(format!("{label} '{trimmed}' is not a file")));
+    }
+    if !files.dry_run {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                runtime_error(format!("unable to create folder for {label}: {error}"))
+            })?;
+        }
+    }
+    Ok(target)
+}
+
+/// Media primitives (v12): sandboxed TTS + FFmpeg timeline rendering.
+///
+/// Rhai never gets shell or process access: both primitives resolve every path
+/// in the saved-files workspace and delegate to private Rust helpers. Dry-run
+/// verification performs validation only (no network, no download, no writes).
+fn register_media(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "tts_generate",
+        move |text: &str,
+              voice: &str,
+              out_mp3: &str,
+              out_ass: &str|
+              -> Result<rhai::INT, Box<EvalAltResult>> {
+            let _media = media_runtime(&files)?;
+            let text = crate::media::tts::validate_text(text).map_err(runtime_error)?;
+            crate::media::tts::validate_voice(voice).map_err(runtime_error)?;
+            let mp3 = media_output(&files, out_mp3, "mp3", "tts_generate audio")?;
+            let ass = media_output(&files, out_ass, "ass", "tts_generate subtitles")?;
+            if mp3 == ass {
+                return Err(runtime_error(
+                    "tts_generate audio and subtitle paths must differ".to_string(),
+                ));
+            }
+            let duration_ms = if files.dry_run {
+                let estimate = crate::media::tts::estimate_duration_ms(text);
+                log::debug!(
+                    target: "keres::media",
+                    "script tts_generate dry-run: {} chars -> {} ms (voice {})",
+                    text.chars().count(),
+                    estimate,
+                    voice.trim()
+                );
+                estimate
+            } else {
+                let media = media_runtime(&files)?;
+                let duration = media
+                    .generate_tts(text, voice, &mp3, &ass)
+                    .map_err(runtime_error)?;
+                log::info!(
+                    target: "keres::media",
+                    "script tts_generate wrote {} ms ({} chars, voice {})",
+                    duration,
+                    text.chars().count(),
+                    voice.trim()
+                );
+                duration
+            };
+            Ok(duration_ms.min(rhai::INT::MAX as u64) as rhai::INT)
+        },
+    );
+
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "render_timeline",
+        move |scenes_value: Dynamic,
+              music_path: &str,
+              out_mp4: &str|
+              -> Result<String, Box<EvalAltResult>> {
+            let _media = media_runtime(&files)?;
+            let scenes_json = dynamic_to_json(scenes_value).map_err(runtime_error)?;
+            let scenes = crate::media::render::parse_scenes(&scenes_json).map_err(runtime_error)?;
+            let output = media_output(&files, out_mp4, "mp4", "render_timeline output")?;
+            let music_raw = music_path.trim();
+            let music = if music_raw.is_empty() {
+                None
+            } else {
+                let path = media_input(&files, music_raw, "background music", false)?;
+                if path == output {
+                    return Err(runtime_error(
+                        "render_timeline output must not overwrite the background music"
+                            .to_string(),
+                    ));
+                }
+                Some(path)
+            };
+
+            let mut resolved = Vec::with_capacity(scenes.len());
+            for (index, scene) in scenes.into_iter().enumerate() {
+                let number = index + 1;
+                let clip = media_input(
+                    &files,
+                    &scene.clip_path,
+                    &format!("scene {number} clip"),
+                    false,
+                )?;
+                let audio = match scene
+                    .audio_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    Some(path) => Some(media_input(
+                        &files,
+                        path,
+                        &format!("scene {number} audio"),
+                        files.dry_run,
+                    )?),
+                    None => None,
+                };
+                let ass = match scene
+                    .ass_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    Some(path) => Some(media_input(
+                        &files,
+                        path,
+                        &format!("scene {number} captions"),
+                        files.dry_run,
+                    )?),
+                    None => None,
+                };
+                let transition = crate::media::render::normalize_transition(&scene.transition)
+                    .map_err(runtime_error)?
+                    .to_string();
+                if output == clip
+                    || audio.as_ref().is_some_and(|path| path == &output)
+                    || ass.as_ref().is_some_and(|path| path == &output)
+                {
+                    return Err(runtime_error(format!(
+                        "scene {number} input and render_timeline output must differ"
+                    )));
+                }
+                resolved.push(crate::media::render::ResolvedScene {
+                    clip,
+                    audio,
+                    ass,
+                    duration_ms: scene.duration_ms,
+                    transition,
+                });
+            }
+
+            let total_ms = crate::media::render::total_duration_ms(&resolved);
+            if files.dry_run {
+                log::debug!(
+                    target: "keres::media",
+                    "script render_timeline dry-run: {} scene(s), {} ms",
+                    resolved.len(),
+                    total_ms
+                );
+                return Ok(format!(
+                    "dry-run: would render {} scene(s) ({total_ms} ms) to {}",
+                    resolved.len(),
+                    out_mp4.trim()
+                ));
+            }
+            let media = media_runtime(&files)?;
+            media
+                .render_timeline(&resolved, music.as_deref(), &output)
+                .map_err(runtime_error)?;
+            log::info!(
+                target: "keres::media",
+                "script render_timeline wrote {} scene(s) ({} ms) to {}",
+                resolved.len(),
+                total_ms,
+                out_mp4.trim()
+            );
+            Ok(format!(
+                "wrote {} scene(s) ({total_ms} ms) to {}",
+                resolved.len(),
+                out_mp4.trim()
+            ))
         },
     );
 }
@@ -4865,6 +5111,9 @@ const RESERVED_IDENTIFIERS: &[&str] = &[
     "write_markdown",
     "write_spreadsheet",
     "write_pdf",
+    // media primitives (v12)
+    "tts_generate",
+    "render_timeline",
     "update_cell",
     "set_cell",
     "append_row",
@@ -11636,8 +11885,28 @@ Images (workspace paths; use the EXACT relative path shown in the saved-file cat
     Example: let info = image_info("screenshots/recordings/screenshot3.png");
              image_blur_text("screenshots/recordings/screenshot3.png",
                              "screenshot3_blurred.png", "politics", 8.0);
-    If the user asks to hide private text, prefer image_redact_text (opaque);
-    blur alone may be reversible.
+If the user asks to hide private text, prefer image_redact_text (opaque);
+blur alone may be reversible.
+Media (workspace paths; videos are rendered privately by FFmpeg, no shell):
+tts_generate(text, voice, out_mp3, out_ass) -> int (duration_ms)
+  Online text-to-speech: sends `text` to Microsoft's Edge Read Aloud service during a real run and writes an MP3 plus karaoke ASS captions. `voice` looks like "en-US-AndrewNeural"; text is max 3500 characters — split longer scripts into separate calls. Dry-run verification does NOT call the network or write files.
+render_timeline(scenes, music_path, out_mp4) -> string
+  `scenes` is an array of maps (or stringify_json of one). Each scene map has:
+    clip_path (required), audio_path (optional), ass_path (optional), duration_ms (required int > 0), transition (optional)
+  Allowed transitions: fade, wipeleft, wiperight, wipeup, wipedown, slideleft, slideright, smoothleft, smoothright, circleopen, dissolve. Unknown fields fail.
+  Normalizes every scene to 1080x1920 30fps, crossfades scenes (0.25s), burns in ASS captions, and optionally loops+auto-ducks background music ("music_path" = "" for none). Output path must end in .mp4. Up to 32 scenes and 15 minutes total.
+  Example:
+    let beats = [#{text: "Stop paying monthly.", clip_path: "broll/a.mp4", transition: "fade"}];
+    let timeline = [];
+    for i in 0..beats.len() {
+      let b = beats[i];
+      let mp3 = `temp/voice_${i}.mp3`;
+      let ass = `temp/subs_${i}.ass`;
+      let ms = tts_generate(b.text, "en-US-AndrewNeural", mp3, ass);
+      timeline.push(#{clip_path: b.clip_path, audio_path: mp3, ass_path: ass, duration_ms: ms, transition: b.transition});
+    }
+    render_timeline(timeline, "", "exports/short.mp4");
+  Do not call render_timeline for ordinary scraping tasks. Media writing/network is suppressed during verification (dry-run).
 
 Editing a table (read → change → write; an edited .xlsx is rewritten, so cell formatting is not kept — a .csv keeps everything):
   update_cell(path, row_index, column, value) -> string (row_index counts DATA rows, 0-based; column is an index OR the column name)
@@ -14737,5 +15006,214 @@ article
         assert_eq!(json["status"], 200);
         assert_eq!(json["url"], "https://example.test/x");
         assert_eq!(json["body"], "hello");
+    }
+
+    struct ScriptTestTts {
+        calls: Arc<AtomicU32>,
+    }
+
+    impl crate::media::tts::TtsProvider for ScriptTestTts {
+        fn synthesize(
+            &self,
+            _text: &str,
+            _voice: &str,
+        ) -> Result<crate::media::tts::TtsAudio, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(crate::media::tts::TtsAudio {
+                mp3: vec![1, 2, 3],
+                words: vec![crate::media::tts::TtsWord {
+                    start_ms: 0,
+                    duration_ms: 300,
+                    text: "Hello".to_string(),
+                }],
+                duration_ms: 950,
+            })
+        }
+    }
+
+    struct ScriptTestRunner {
+        calls: Arc<AtomicU32>,
+    }
+
+    impl crate::media::render::ProcessRunner for ScriptTestRunner {
+        fn run(
+            &self,
+            _program: &Path,
+            args: &[String],
+            cwd: &Path,
+            _timeout: Duration,
+        ) -> Result<(), String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(last) = args.last() {
+                let path = if Path::new(last).is_absolute() {
+                    PathBuf::from(last)
+                } else {
+                    cwd.join(last)
+                };
+                std::fs::write(path, b"fake-render").map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
+    }
+
+    fn media_runtime(
+        root: &Path,
+        tts_calls: Arc<AtomicU32>,
+        render_calls: Arc<AtomicU32>,
+    ) -> Arc<crate::media::MediaRuntime> {
+        Arc::new(
+            crate::media::MediaRuntime::new(root.join("tools"), root.join("temp"))
+                .with_tts(Arc::new(ScriptTestTts { calls: tts_calls }))
+                .with_ffmpeg(PathBuf::from("ffmpeg-test"))
+                .with_runner(Arc::new(ScriptTestRunner {
+                    calls: render_calls,
+                })),
+        )
+    }
+
+    fn media_recipe() -> &'static str {
+        r#"
+        let ms = tts_generate("Hello world", "en-US-AndrewNeural", "temp/voice.mp3", "temp/voice.ass");
+        render_timeline(
+            [#{clip_path: "clip.mp4", audio_path: "temp/voice.mp3", ass_path: "temp/voice.ass", duration_ms: ms, transition: "fade"}],
+            "",
+            "exports/short.mp4"
+        )
+        "#
+    }
+
+    #[test]
+    fn media_primitives_require_a_wired_runtime() {
+        let ctx = Arc::new(ScriptCtx::new(
+            std::env::temp_dir().join("keres-script-media-unwired-test"),
+            1,
+        ));
+        let err = run_script(
+            r#"tts_generate("hi", "en-US-AndrewNeural", "a.mp3", "a.ass");"#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "SCRIPT_RUNTIME");
+        assert!(err.message.contains("not configured"), "{}", err.message);
+    }
+
+    #[test]
+    fn media_dry_run_validates_without_network_or_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("clip.mp4"), b"clip").unwrap();
+        let tts_calls = Arc::new(AtomicU32::new(0));
+        let render_calls = Arc::new(AtomicU32::new(0));
+        let ctx = Arc::new(
+            ScriptCtx::new(workspace.clone(), 7)
+                .with_media(media_runtime(
+                    dir.path(),
+                    Arc::clone(&tts_calls),
+                    Arc::clone(&render_calls),
+                ))
+                .with_dry_run(),
+        );
+        let out = run_script(media_recipe(), &BTreeMap::new(), ctx).unwrap();
+        assert!(out.contains("dry-run: would render 1 scene(s)"), "{out}");
+        assert!(out.contains("950 ms"), "{out}");
+        assert_eq!(tts_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(render_calls.load(Ordering::SeqCst), 0);
+        assert!(!workspace.join("temp").exists());
+        assert!(!workspace.join("exports").exists());
+    }
+
+    #[test]
+    fn media_tts_and_render_execute_against_injected_fakes() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("clip.mp4"), b"clip").unwrap();
+        let tts_calls = Arc::new(AtomicU32::new(0));
+        let render_calls = Arc::new(AtomicU32::new(0));
+        let ctx = Arc::new(
+            ScriptCtx::new(workspace.clone(), 7).with_media(media_runtime(
+                dir.path(),
+                Arc::clone(&tts_calls),
+                Arc::clone(&render_calls),
+            )),
+        );
+        let out = run_script(media_recipe(), &BTreeMap::new(), ctx).unwrap();
+        assert!(
+            out.contains("wrote 1 scene(s) (950 ms) to exports/short.mp4"),
+            "{out}"
+        );
+        assert_eq!(tts_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(render_calls.load(Ordering::SeqCst), 1);
+        assert!(workspace.join("temp/voice.mp3").is_file());
+        let subs = std::fs::read_to_string(workspace.join("temp/voice.ass")).unwrap();
+        assert!(subs.contains("{\\kf30}HELLO"), "{subs}");
+        assert_eq!(
+            std::fs::read(workspace.join("exports/short.mp4")).unwrap(),
+            b"fake-render"
+        );
+    }
+
+    #[test]
+    fn media_primitives_reject_bad_schema_traversal_and_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let build = || {
+            Arc::new(
+                ScriptCtx::new(workspace.clone(), 1)
+                    .with_media(media_runtime(
+                        dir.path(),
+                        Arc::new(AtomicU32::new(0)),
+                        Arc::new(AtomicU32::new(0)),
+                    ))
+                    .with_dry_run(),
+            )
+        };
+        let err = run_script(
+            r#"render_timeline([#{clip: "clip.mp4", duration_ms: 1000}], "", "out.mp4");"#,
+            &BTreeMap::new(),
+            build(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("unknown field"), "{}", err.message);
+
+        let err = run_script(
+            r#"render_timeline([#{clip_path: "../escape.mp4", duration_ms: 1000}], "", "out.mp4");"#,
+            &BTreeMap::new(),
+            build(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("workspace"), "{}", err.message);
+
+        let err = run_script(
+            r#"render_timeline([#{clip_path: "clip.mp4", duration_ms: 1000}], "", "out.mov");"#,
+            &BTreeMap::new(),
+            build(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains(".mp4"), "{}", err.message);
+
+        let err = run_script(
+            r#"tts_generate("hi", "en-US-AndrewNeural", "voice.mp3", "voice.txt");"#,
+            &BTreeMap::new(),
+            build(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains(".ass"), "{}", err.message);
+    }
+
+    #[test]
+    fn media_primitives_are_reserved_and_documented() {
+        assert!(RESERVED_IDENTIFIERS.contains(&"tts_generate"));
+        assert!(RESERVED_IDENTIFIERS.contains(&"render_timeline"));
+        assert!(unknown_primitive_references(
+            r#"tts_generate("hi", "en-US-AndrewNeural", "a.mp3", "a.ass"); render_timeline([], "", "a.mp4");"#
+        )
+        .is_empty());
+        assert!(SCRIPT_GENERATION_GUIDE.contains("tts_generate(text, voice, out_mp3, out_ass)"));
+        assert!(SCRIPT_GENERATION_GUIDE.contains("render_timeline(scenes, music_path, out_mp4)"));
+        assert!(SCRIPT_GENERATION_GUIDE.contains("Edge Read Aloud"));
     }
 }

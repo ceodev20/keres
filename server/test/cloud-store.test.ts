@@ -9,8 +9,7 @@ afterEach(() => {
 
 describe("SupabaseCloudStore strict writes", () => {
   function storeWithFailure(status = 503, body = "storage unavailable") {
-    globalThis.fetch = (async () =>
-      new Response(body, { status })) as typeof fetch;
+    globalThis.fetch = (async () => new Response(body, { status })) as typeof fetch;
     return new SupabaseCloudStore({
       SUPABASE_URL: "https://example.supabase.co",
       SUPABASE_SERVICE_ROLE_KEY: "service-role",
@@ -67,15 +66,11 @@ describe("SupabaseCloudStore strict writes", () => {
         createdAtMs: 1,
       }),
     ).rejects.toBeInstanceOf(CloudStoreError);
-    await expect(store.deleteMachine("acct_1", "cm_1")).rejects.toBeInstanceOf(
-      CloudStoreError,
-    );
+    await expect(store.deleteMachine("acct_1", "cm_1")).rejects.toBeInstanceOf(CloudStoreError);
   });
 
   it("propagates read failures so missing machines are not confused with outages", async () => {
     const store = storeWithFailure(502);
-    await expect(store.getMachine("acct_1", "cm_1")).rejects.toBeInstanceOf(
-      CloudStoreError,
-    );
+    await expect(store.getMachine("acct_1", "cm_1")).rejects.toBeInstanceOf(CloudStoreError);
   });
 });

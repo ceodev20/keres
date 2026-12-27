@@ -179,7 +179,9 @@ describe("wallet holds and settlement", () => {
     expect(result.wallet.balanceCredits).toBe(10_000);
     expect(result.reconciliation.revoke).toHaveLength(1);
     const summary = await h.service.summary("org_1");
-    expect(summary.lots.filter((lot) => lot.sourceKind === "plan" && !lot.revokedAtMs)).toHaveLength(1);
+    expect(
+      summary.lots.filter((lot) => lot.sourceKind === "plan" && !lot.revokedAtMs),
+    ).toHaveLength(1);
   });
 
   it("previews duplicate plan lots without writing, then applies the cleanup", async () => {
@@ -256,12 +258,7 @@ describe("cloud compute settlement integration", () => {
           await credits.reserve({ orgId, workspaceId, runId });
         },
         settle: async (orgId, _workspaceId, runId, seconds, _weight, meta) => {
-          await credits.settleRun(
-            orgId,
-            runId,
-            [{ kind: "compute", quantity: seconds }],
-            meta,
-          );
+          await credits.settleRun(orgId, runId, [{ kind: "compute", quantity: seconds }], meta);
         },
         release: async (orgId, _workspaceId, runId) => {
           await credits.releaseRun(orgId, runId);
@@ -327,12 +324,7 @@ describe("interactive browser session settlement integration", () => {
           await credits.reserve({ orgId, workspaceId, runId });
         },
         settle: async (orgId, _workspaceId, runId, seconds, _weight, meta) => {
-          await credits.settleRun(
-            orgId,
-            runId,
-            [{ kind: "compute", quantity: seconds }],
-            meta,
-          );
+          await credits.settleRun(orgId, runId, [{ kind: "compute", quantity: seconds }], meta);
         },
         release: async (orgId, _workspaceId, runId) => {
           await credits.releaseRun(orgId, runId);
@@ -432,9 +424,3 @@ describe("credit HTTP surface", () => {
     expect(denied.status).toBe(404);
   });
 });
-
-
-
-
-
-

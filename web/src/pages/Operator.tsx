@@ -20,6 +20,7 @@ type Tab =
   | "announcements"
   | "ai"
   | "vault"
+  | "leads"
   | "audit"
   | "billing";
 
@@ -29,7 +30,13 @@ interface OrgView {
   plan: string;
   ownerAccountId: string;
   createdAt: string;
-  billing: { sku: string; provider: string; status: string; periodEndMs: number; workspaceLimit: number };
+  billing: {
+    sku: string;
+    provider: string;
+    status: string;
+    periodEndMs: number;
+    workspaceLimit: number;
+  };
   wallet: { balanceCredits: number; reservedCredits: number };
   memberCount: number;
   workspaces: Array<{ id: string; name: string; status: string; personal: boolean }>;
@@ -128,6 +135,32 @@ interface VaultCatalogKey {
   environment: string;
   configured: boolean;
   status: string;
+}
+
+interface LeadView {
+  requestId: string;
+  createdAtMs: number;
+  task: string;
+  site: string;
+  frequency: string;
+  email: string;
+  status: "new" | "contacted" | "closed";
+  source: string;
+  emailAlertStatus: string;
+  emailAlertError: string;
+}
+
+interface SmtpStatusView {
+  host: string;
+  port: string;
+  username: string;
+  from: string;
+  configured: boolean;
+  passwordConfigured: boolean;
+  managementTokenConfigured: boolean;
+  leadSender: string;
+  leadRecipient: string;
+  leadTransportConfigured: boolean;
 }
 
 interface AuditView {
@@ -244,7 +277,9 @@ function cleanOperatorKey(value: string): string {
 }
 
 export function OperatorPage() {
-  const [key, setKey] = useState(() => cleanOperatorKey(sessionStorage.getItem("keres.operator.key") ?? ""));
+  const [key, setKey] = useState(() =>
+    cleanOperatorKey(sessionStorage.getItem("keres.operator.key") ?? ""),
+  );
   const [unlocked, setUnlocked] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -268,6 +303,9 @@ export function OperatorPage() {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [vault, setVault] = useState<VaultView[]>([]);
   const [catalog, setCatalog] = useState<VaultCatalogKey[]>([]);
+  const [leads, setLeads] = useState<LeadView[]>([]);
+  const [smtp, setSmtp] = useState<SmtpStatusView | null>(null);
+  const [emailBusy, setEmailBusy] = useState("");
   const [audit, setAudit] = useState<AuditView[]>([]);
   const [ledgerOverview, setLedgerOverview] = useState<LedgerOverview | null>(null);
   const [ledgerOrgId, setLedgerOrgId] = useState("");
@@ -349,17 +387,63 @@ export function OperatorPage() {
     setLoading(true);
     setErrors({});
     const jobs: Array<[string, string, (value: unknown) => void]> = [
-      ["orgs", "/v1/admin/orgs?limit=200", (value) => setOrgs((value as { organizations: OrgView[] }).organizations)],
-      ["accounts", "/v1/admin/accounts?limit=200", (value) => setAccounts((value as { accounts: AccountView[] }).accounts)],
-      ["installs", "/v1/admin/installs?limit=200", (value) => setInstalls((value as { installs: InstallView[] }).installs)],
-      ["announcements", "/v1/admin/notifications", (value) => setBroadcasts((value as { notifications: BroadcastView[] }).notifications)],
-      ["ai", "/v1/admin/ai/providers", (value) => setProviders((value as { providers: ProviderView[] }).providers)],
-      ["vault", "/v1/admin/vault", (value) => setVault((value as { secrets: VaultView[] }).secrets)],
-      ["catalog", "/v1/admin/vault/catalog", (value) => setCatalog((value as { keys: VaultCatalogKey[] }).keys)],
-      ["audit", "/v1/admin/audit?limit=100", (value) => setAudit((value as { events: AuditView[] }).events)],
-      ["ledger", "/v1/admin/ledger/overview", (value) => setLedgerOverview(value as LedgerOverview)],
+      [
+        "orgs",
+        "/v1/admin/orgs?limit=200",
+        (value) => setOrgs((value as { organizations: OrgView[] }).organizations),
+      ],
+      [
+        "accounts",
+        "/v1/admin/accounts?limit=200",
+        (value) => setAccounts((value as { accounts: AccountView[] }).accounts),
+      ],
+      [
+        "installs",
+        "/v1/admin/installs?limit=200",
+        (value) => setInstalls((value as { installs: InstallView[] }).installs),
+      ],
+      [
+        "announcements",
+        "/v1/admin/notifications",
+        (value) => setBroadcasts((value as { notifications: BroadcastView[] }).notifications),
+      ],
+      [
+        "ai",
+        "/v1/admin/ai/providers",
+        (value) => setProviders((value as { providers: ProviderView[] }).providers),
+      ],
+      [
+        "vault",
+        "/v1/admin/vault",
+        (value) => setVault((value as { secrets: VaultView[] }).secrets),
+      ],
+      [
+        "catalog",
+        "/v1/admin/vault/catalog",
+        (value) => setCatalog((value as { keys: VaultCatalogKey[] }).keys),
+      ],
+      [
+        "audit",
+        "/v1/admin/audit?limit=100",
+        (value) => setAudit((value as { events: AuditView[] }).events),
+      ],
+      [
+        "ledger",
+        "/v1/admin/ledger/overview",
+        (value) => setLedgerOverview(value as LedgerOverview),
+      ],
       ["billing", "/v1/admin/billing/status", (value) => setBilling(value as BillingStatus)],
-      ["routing", "/v1/admin/ai/routing", (value) => setAiRoute((value as { route: { mode: string; providerId?: string } }).route)],
+      [
+        "routing",
+        "/v1/admin/ai/routing",
+        (value) => setAiRoute((value as { route: { mode: string; providerId?: string } }).route),
+      ],
+      [
+        "leads",
+        "/v1/admin/leads?limit=100",
+        (value) => setLeads((value as { leads: LeadView[] }).leads),
+      ],
+      ["smtp", "/v1/admin/email/status", (value) => setSmtp(value as SmtpStatusView)],
     ];
     const results = await Promise.allSettled(
       jobs.map(async ([name, path]) => {
@@ -376,8 +460,8 @@ export function OperatorPage() {
         nextErrors[jobs[index][0]] = cause.message;
       }
     });
-    const forbidden = Object.values(nextErrors).some(
-      (message) => /forbidden|401|403|admin key/i.test(message),
+    const forbidden = Object.values(nextErrors).some((message) =>
+      /forbidden|401|403|admin key/i.test(message),
     );
     if (forbidden) {
       sessionStorage.removeItem("keres.operator.key");
@@ -465,7 +549,9 @@ export function OperatorPage() {
     setSelectedAccountId(accountId);
     setAccountDetail(null);
     try {
-      setAccountDetail(await api<AdminAccountDetail>(`/v1/admin/accounts/${encodeURIComponent(accountId)}`));
+      setAccountDetail(
+        await api<AdminAccountDetail>(`/v1/admin/accounts/${encodeURIComponent(accountId)}`),
+      );
     } catch (cause) {
       setErrors((current) => ({
         ...current,
@@ -475,7 +561,10 @@ export function OperatorPage() {
   }
 
   async function accountAction(accountId: string, action: "suspend" | "unsuspend" | "delete") {
-    if (action === "delete" && !confirm("Delete this account and all its service data? This cannot be undone.")) {
+    if (
+      action === "delete" &&
+      !confirm("Delete this account and all its service data? This cannot be undone.")
+    ) {
       return;
     }
     if (action === "suspend") {
@@ -491,7 +580,10 @@ export function OperatorPage() {
         await selectAccount(accountId);
         await loadAll();
       } catch (cause) {
-        setErrors((current) => ({ ...current, accounts: cause instanceof Error ? cause.message : "Suspend failed." }));
+        setErrors((current) => ({
+          ...current,
+          accounts: cause instanceof Error ? cause.message : "Suspend failed.",
+        }));
       } finally {
         setActionBusy("");
       }
@@ -513,7 +605,10 @@ export function OperatorPage() {
       }
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, accounts: cause instanceof Error ? cause.message : "Account action failed." }));
+      setErrors((current) => ({
+        ...current,
+        accounts: cause instanceof Error ? cause.message : "Account action failed.",
+      }));
     } finally {
       setActionBusy("");
     }
@@ -530,7 +625,10 @@ export function OperatorPage() {
       await selectAccount(accountId);
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, accounts: cause instanceof Error ? cause.message : "Revoke failed." }));
+      setErrors((current) => ({
+        ...current,
+        accounts: cause instanceof Error ? cause.message : "Revoke failed.",
+      }));
     } finally {
       setActionBusy("");
     }
@@ -546,7 +644,10 @@ export function OperatorPage() {
       });
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, orgs: cause instanceof Error ? cause.message : "Could not set Free." }));
+      setErrors((current) => ({
+        ...current,
+        orgs: cause instanceof Error ? cause.message : "Could not set Free.",
+      }));
     }
   }
 
@@ -567,7 +668,9 @@ export function OperatorPage() {
           ? "No duplicate plan lots were found."
           : `Keep ${adjustment.keepSourceRef ?? "the newest plan"}.\n\n` +
             adjustment.revoke
-              .map((lot) => `Revoke ${lot.sourceRef} (${lot.creditsRemaining.toLocaleString()} left)`)
+              .map(
+                (lot) => `Revoke ${lot.sourceRef} (${lot.creditsRemaining.toLocaleString()} left)`,
+              )
               .join("\n") +
             `\n\nBalance: ${adjustment.walletBefore.balanceCredits.toLocaleString()} -> ${adjustment.walletAfter.balanceCredits.toLocaleString()}`;
       if (!confirm(`${detail}\n\nApply this adjustment?`)) return;
@@ -598,7 +701,10 @@ export function OperatorPage() {
       });
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, orgs: cause instanceof Error ? cause.message : "Could not create workspace." }));
+      setErrors((current) => ({
+        ...current,
+        orgs: cause instanceof Error ? cause.message : "Could not create workspace.",
+      }));
     }
   }
 
@@ -619,7 +725,10 @@ export function OperatorPage() {
       setBroadcastDraft({ title: "", body: "", priority: "normal", audience: "all", link: "" });
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, announcements: cause instanceof Error ? cause.message : "Could not publish." }));
+      setErrors((current) => ({
+        ...current,
+        announcements: cause instanceof Error ? cause.message : "Could not publish.",
+      }));
     }
   }
 
@@ -629,7 +738,10 @@ export function OperatorPage() {
       await api(`/v1/admin/notifications/${encodeURIComponent(id)}`, { method: "DELETE" });
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, announcements: cause instanceof Error ? cause.message : "Could not delete." }));
+      setErrors((current) => ({
+        ...current,
+        announcements: cause instanceof Error ? cause.message : "Could not delete.",
+      }));
     }
   }
 
@@ -645,7 +757,10 @@ export function OperatorPage() {
       );
       await loadAll();
     } catch (cause) {
-      setErrors((current) => ({ ...current, installs: cause instanceof Error ? cause.message : "Install action failed." }));
+      setErrors((current) => ({
+        ...current,
+        installs: cause instanceof Error ? cause.message : "Install action failed.",
+      }));
     } finally {
       setActionBusy("");
     }
@@ -832,6 +947,60 @@ export function OperatorPage() {
     }
   }
 
+  async function changeLeadStatus(requestId: string, status: LeadView["status"]) {
+    try {
+      await api(`/v1/admin/leads/${encodeURIComponent(requestId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setLeads((current) =>
+        current.map((lead) => (lead.requestId === requestId ? { ...lead, status } : lead)),
+      );
+    } catch (cause) {
+      setErrors((current) => ({
+        ...current,
+        leads: cause instanceof Error ? cause.message : "Could not update the request.",
+      }));
+    }
+  }
+
+  async function applySmtp() {
+    setEmailBusy("apply");
+    try {
+      const result = await api<{ ok: boolean; message: string; status: SmtpStatusView }>(
+        "/v1/admin/email/apply",
+        { method: "POST" },
+      );
+      setSmtp(result.status);
+      setErrors((current) => ({ ...current, smtp: "" }));
+      alert(result.message);
+    } catch (cause) {
+      setErrors((current) => ({
+        ...current,
+        smtp: cause instanceof Error ? cause.message : "Could not apply SMTP.",
+      }));
+    } finally {
+      setEmailBusy("");
+    }
+  }
+
+  async function testLeadEmail() {
+    setEmailBusy("test");
+    try {
+      const result = await api<{ ok: boolean; message: string }>("/v1/admin/email/test", {
+        method: "POST",
+      });
+      alert(result.message);
+    } catch (cause) {
+      setErrors((current) => ({
+        ...current,
+        smtp: cause instanceof Error ? cause.message : "Could not send the test alert.",
+      }));
+    } finally {
+      setEmailBusy("");
+    }
+  }
+
   async function testVaultKey(keyId: string) {
     try {
       const result = await api<{ ok: boolean; message: string }>(
@@ -910,7 +1079,9 @@ export function OperatorPage() {
       <div className="operator-shell">
         <div className="mobile-card" style={{ maxWidth: 460, margin: "10vh auto" }}>
           <p className="kicker">Keres Admin</p>
-          <h1 className="mobile-title" style={{ marginTop: 6 }}>Keres Admin</h1>
+          <h1 className="mobile-title" style={{ marginTop: 6 }}>
+            Keres Admin
+          </h1>
           <p className="mobile-sub">Enter the admin key. It stays in this tab only.</p>
           <input
             className="operator-input"
@@ -982,6 +1153,7 @@ export function OperatorPage() {
             ["announcements", "Announcements"],
             ["ai", "AI"],
             ["vault", "Vault"],
+            ["leads", "Build requests"],
             ["audit", "Audit"],
             ["billing", "Billing"],
           ] as Array<[Tab, string]>
@@ -993,7 +1165,20 @@ export function OperatorPage() {
       </div>
 
       {tab === "overview" ? (
-        <OverviewTab orgs={orgs} accounts={accounts} audit={audit} kpis={kpis} loading={loading} error={errors.orgs} onSelectOrg={(org) => { setSelectedOrg(org); setTab("organizations"); }} onTestBilling={() => void testBilling()} billing={billing} />
+        <OverviewTab
+          orgs={orgs}
+          accounts={accounts}
+          audit={audit}
+          kpis={kpis}
+          loading={loading}
+          error={errors.orgs}
+          onSelectOrg={(org) => {
+            setSelectedOrg(org);
+            setTab("organizations");
+          }}
+          onTestBilling={() => void testBilling()}
+          billing={billing}
+        />
       ) : null}
 
       {tab === "organizations" ? (
@@ -1097,6 +1282,20 @@ export function OperatorPage() {
           onSave={() => void saveVault()}
           onTest={(id) => void testVaultKey(id)}
           onDelete={(id) => void deleteVaultKey(id)}
+          smtp={smtp}
+          emailBusy={emailBusy}
+          smtpError={errors.smtp}
+          onApplySmtp={() => void applySmtp()}
+          onTestEmail={() => void testLeadEmail()}
+        />
+      ) : null}
+
+      {tab === "leads" ? (
+        <LeadsTab
+          leads={leads}
+          loading={loading}
+          error={errors.leads}
+          onStatus={(id, status) => void changeLeadStatus(id, status)}
         />
       ) : null}
 
@@ -1145,7 +1344,15 @@ function OverviewTab({
   orgs: OrgView[];
   accounts: AccountView[];
   audit: AuditView[];
-  kpis: { paying: number; agencies: number; mrrCents: number; credits: number; workspaces: number; suspended: number; adminActions: number };
+  kpis: {
+    paying: number;
+    agencies: number;
+    mrrCents: number;
+    credits: number;
+    workspaces: number;
+    suspended: number;
+    adminActions: number;
+  };
   loading: boolean;
   error?: string;
   billing: BillingStatus | null;
@@ -1157,25 +1364,67 @@ function OverviewTab({
     <>
       {error ? <PanelError message={error} /> : null}
       <div className="operator-kpis">
-        <Kpi icon={Building2} label="Organizations" value={orgs.length} detail={`${kpis.paying} paying · ${kpis.agencies} agency`} />
-        <Kpi icon={Users} label="Accounts" value={accounts.length} detail={`${kpis.suspended} suspended`} />
-        <Kpi icon={Activity} label="Workspaces" value={kpis.workspaces} detail="across all organizations" />
-        <Kpi icon={CreditCard} label="MRR" value={`$${(kpis.mrrCents / 100).toFixed(0)}`} detail="active plans" />
-        <Kpi icon={KeyRound} label="Credits available" value={kpis.credits.toLocaleString()} detail={`${kpis.adminActions} recent admin actions`} />
+        <Kpi
+          icon={Building2}
+          label="Organizations"
+          value={orgs.length}
+          detail={`${kpis.paying} paying · ${kpis.agencies} agency`}
+        />
+        <Kpi
+          icon={Users}
+          label="Accounts"
+          value={accounts.length}
+          detail={`${kpis.suspended} suspended`}
+        />
+        <Kpi
+          icon={Activity}
+          label="Workspaces"
+          value={kpis.workspaces}
+          detail="across all organizations"
+        />
+        <Kpi
+          icon={CreditCard}
+          label="MRR"
+          value={`$${(kpis.mrrCents / 100).toFixed(0)}`}
+          detail="active plans"
+        />
+        <Kpi
+          icon={KeyRound}
+          label="Credits available"
+          value={kpis.credits.toLocaleString()}
+          detail={`${kpis.adminActions} recent admin actions`}
+        />
       </div>
       <div className="operator-grid">
         <section className="operator-panel">
           <h2>Recent organizations</h2>
-          {loading && orgs.length === 0 ? <Skeleton /> : (
+          {loading && orgs.length === 0 ? (
+            <Skeleton />
+          ) : (
             <table className="operator-table">
-              <thead><tr><th>Organization</th><th>Plan</th><th>Credits</th><th>Workspaces</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Organization</th>
+                  <th>Plan</th>
+                  <th>Credits</th>
+                  <th>Workspaces</th>
+                </tr>
+              </thead>
               <tbody>
                 {orgs.slice(0, 8).map((org) => (
                   <tr key={org.orgId} onClick={() => onSelectOrg(org)}>
-                    <td><strong>{org.name}</strong><br /><span className="operator-muted">{org.orgId}</span></td>
-                    <td><span className="badge">{org.billing.sku.replace("plan_", "")}</span></td>
+                    <td>
+                      <strong>{org.name}</strong>
+                      <br />
+                      <span className="operator-muted">{org.orgId}</span>
+                    </td>
+                    <td>
+                      <span className="badge">{org.billing.sku.replace("plan_", "")}</span>
+                    </td>
                     <td>{org.wallet.balanceCredits.toLocaleString()}</td>
-                    <td>{org.workspaces.length} / {org.billing.workspaceLimit}</td>
+                    <td>
+                      {org.workspaces.length} / {org.billing.workspaceLimit}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1186,26 +1435,48 @@ function OverviewTab({
           <h2>Billing mode</h2>
           {billing ? (
             <div className="operator-stack">
-              <p className={`badge ${billing.mode === "sandbox" ? "amber" : "green"}`}>{billing.mode}</p>
-              <p className="operator-muted">
-                Product {billing.productConfigured ? "configured" : "missing"} · Plans {billing.plansConfigured ? "configured" : "missing"} · Secret {billing.secretConfigured ? "present" : "missing"} · Public key {billing.publicKeyConfigured ? "present" : "missing"}
+              <p className={`badge ${billing.mode === "sandbox" ? "amber" : "green"}`}>
+                {billing.mode}
               </p>
-              {billing.missing.length ? <p className="operator-error">Missing: {billing.missing.join(", ")}</p> : null}
-              <button className="btn primary sm" onClick={onTestBilling}>Test sandbox checkout</button>
+              <p className="operator-muted">
+                Product {billing.productConfigured ? "configured" : "missing"} · Plans{" "}
+                {billing.plansConfigured ? "configured" : "missing"} · Secret{" "}
+                {billing.secretConfigured ? "present" : "missing"} · Public key{" "}
+                {billing.publicKeyConfigured ? "present" : "missing"}
+              </p>
+              {billing.missing.length ? (
+                <p className="operator-error">Missing: {billing.missing.join(", ")}</p>
+              ) : null}
+              <button className="btn primary sm" onClick={onTestBilling}>
+                Test sandbox checkout
+              </button>
             </div>
-          ) : <Skeleton rows={2} />}
+          ) : (
+            <Skeleton rows={2} />
+          )}
         </section>
       </div>
       <section className="operator-panel" style={{ marginTop: 14 }}>
         <h2>Recent admin activity</h2>
-        {audit.length === 0 ? <p className="operator-muted">No admin actions yet.</p> : (
+        {audit.length === 0 ? (
+          <p className="operator-muted">No admin actions yet.</p>
+        ) : (
           <table className="operator-table">
-            <thead><tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th></tr></thead>
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Action</th>
+                <th>Actor</th>
+                <th>Target</th>
+              </tr>
+            </thead>
             <tbody>
               {audit.slice(0, 6).map((event) => (
                 <tr key={event.eventId}>
                   <td>{moneyDate(event.atMs)}</td>
-                  <td><strong>{event.action}</strong></td>
+                  <td>
+                    <strong>{event.action}</strong>
+                  </td>
                   <td>{event.actor}</td>
                   <td>{event.target || "—"}</td>
                 </tr>
@@ -1261,11 +1532,36 @@ function LedgerTab({
     <div className="operator-stack">
       {error ? <PanelError message={error} /> : null}
       <div className="operator-kpis">
-        <Kpi icon={CreditCard} label="Wallet balance" value={creditMoney(totals?.balanceCredits ?? 0)} detail={`${(totals?.balanceCredits ?? 0).toLocaleString()} credits`} />
-        <Kpi icon={Activity} label="Active lots" value={creditMoney(totals?.activeLotCredits ?? 0)} detail={`${(totals?.activeLotCredits ?? 0).toLocaleString()} credits`} />
-        <Kpi icon={ShieldCheck} label="Reserved" value={creditMoney(totals?.reservedCredits ?? 0)} detail={`${totals?.activeHoldCredits ?? 0} active hold credits`} />
-        <Kpi icon={CreditCard} label="Ledger balance" value={creditMoney(totals?.ledgerBalance ?? 0)} detail={`${totals?.organizations ?? 0} organizations`} />
-        <Kpi icon={ShieldCheck} label="Health" value={drift === 0 ? "Balanced" : `${drift} drift`} detail={drift === 0 ? "All invariants hold" : "Review the organizations below"} />
+        <Kpi
+          icon={CreditCard}
+          label="Wallet balance"
+          value={creditMoney(totals?.balanceCredits ?? 0)}
+          detail={`${(totals?.balanceCredits ?? 0).toLocaleString()} credits`}
+        />
+        <Kpi
+          icon={Activity}
+          label="Active lots"
+          value={creditMoney(totals?.activeLotCredits ?? 0)}
+          detail={`${(totals?.activeLotCredits ?? 0).toLocaleString()} credits`}
+        />
+        <Kpi
+          icon={ShieldCheck}
+          label="Reserved"
+          value={creditMoney(totals?.reservedCredits ?? 0)}
+          detail={`${totals?.activeHoldCredits ?? 0} active hold credits`}
+        />
+        <Kpi
+          icon={CreditCard}
+          label="Ledger balance"
+          value={creditMoney(totals?.ledgerBalance ?? 0)}
+          detail={`${totals?.organizations ?? 0} organizations`}
+        />
+        <Kpi
+          icon={ShieldCheck}
+          label="Health"
+          value={drift === 0 ? "Balanced" : `${drift} drift`}
+          detail={drift === 0 ? "All invariants hold" : "Review the organizations below"}
+        />
       </div>
 
       <section className="operator-panel">
@@ -1275,7 +1571,9 @@ function LedgerTab({
             <select value={orgId} onChange={(event) => onOrg(event.target.value)}>
               <option value="">Choose an organization</option>
               {orgs.map((org) => (
-                <option key={org.orgId} value={org.orgId}>{org.name}</option>
+                <option key={org.orgId} value={org.orgId}>
+                  {org.name}
+                </option>
               ))}
             </select>
             <button className="btn primary sm" onClick={onLoad} disabled={!orgId || loading}>
@@ -1286,26 +1584,72 @@ function LedgerTab({
         {orgLedger ? (
           <>
             <div className="operator-kpis operator-kpis-small">
-              <Kpi icon={CreditCard} label="Wallet" value={creditMoney(orgLedger.wallet.balanceCredits)} detail={`${orgLedger.wallet.balanceCredits.toLocaleString()} credits`} />
-              <Kpi icon={ShieldCheck} label="Reserved" value={creditMoney(orgLedger.wallet.reservedCredits)} detail="active holds" />
-              <Kpi icon={Activity} label="Lots" value={orgLedger.lots.length} detail={`${n(orgLedger.invariants?.active_lot_credits)} active credits`} />
-              <Kpi icon={ShieldCheck} label="Holds" value={orgLedger.holds.length} detail={`${n(orgLedger.invariants?.active_hold_credits)} active credits`} />
-              <Kpi icon={CreditCard} label="Ledger" value={orgLedger.ledger.length} detail={`${creditMoney(n(orgLedger.invariants?.ledger_balance))} reconciled`} />
+              <Kpi
+                icon={CreditCard}
+                label="Wallet"
+                value={creditMoney(orgLedger.wallet.balanceCredits)}
+                detail={`${orgLedger.wallet.balanceCredits.toLocaleString()} credits`}
+              />
+              <Kpi
+                icon={ShieldCheck}
+                label="Reserved"
+                value={creditMoney(orgLedger.wallet.reservedCredits)}
+                detail="active holds"
+              />
+              <Kpi
+                icon={Activity}
+                label="Lots"
+                value={orgLedger.lots.length}
+                detail={`${n(orgLedger.invariants?.active_lot_credits)} active credits`}
+              />
+              <Kpi
+                icon={ShieldCheck}
+                label="Holds"
+                value={orgLedger.holds.length}
+                detail={`${n(orgLedger.invariants?.active_hold_credits)} active credits`}
+              />
+              <Kpi
+                icon={CreditCard}
+                label="Ledger"
+                value={orgLedger.ledger.length}
+                detail={`${creditMoney(n(orgLedger.invariants?.ledger_balance))} reconciled`}
+              />
             </div>
             {orgLedger.invariants ? (
-              <p className={(n(orgLedger.invariants.lot_drift) || n(orgLedger.invariants.hold_drift) || n(orgLedger.invariants.ledger_drift)) ? "operator-error" : "operator-muted"}>
-                Lots drift {n(orgLedger.invariants.lot_drift)} · Holds drift {n(orgLedger.invariants.hold_drift)} · Ledger drift {n(orgLedger.invariants.ledger_drift)}
+              <p
+                className={
+                  n(orgLedger.invariants.lot_drift) ||
+                  n(orgLedger.invariants.hold_drift) ||
+                  n(orgLedger.invariants.ledger_drift)
+                    ? "operator-error"
+                    : "operator-muted"
+                }
+              >
+                Lots drift {n(orgLedger.invariants.lot_drift)} · Holds drift{" "}
+                {n(orgLedger.invariants.hold_drift)} · Ledger drift{" "}
+                {n(orgLedger.invariants.ledger_drift)}
               </p>
             ) : null}
 
             <h3>Lots</h3>
             <table className="operator-table">
-              <thead><tr><th>Source</th><th>Reference</th><th>Total</th><th>Remaining</th><th>Expires</th><th>Revoked</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Reference</th>
+                  <th>Total</th>
+                  <th>Remaining</th>
+                  <th>Expires</th>
+                  <th>Revoked</th>
+                </tr>
+              </thead>
               <tbody>
                 {orgLedger.lots.map((lot) => (
                   <tr key={String(lot.lot_id)}>
                     <td>{String(lot.source_kind ?? "")}</td>
-                    <td><code>{String(lot.source_ref ?? "")}</code></td>
+                    <td>
+                      <code>{String(lot.source_ref ?? "")}</code>
+                    </td>
                     <td>{creditMoney(n(lot.credits_total))}</td>
                     <td>{creditMoney(n(lot.credits_remaining))}</td>
                     <td>{n(lot.expires_at_ms) ? moneyDate(n(lot.expires_at_ms)) : "never"}</td>
@@ -1317,12 +1661,25 @@ function LedgerTab({
 
             <h3>Holds</h3>
             <table className="operator-table">
-              <thead><tr><th>Run</th><th>Workspace</th><th>Credits</th><th>Status</th><th>Created</th><th>Expires</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Workspace</th>
+                  <th>Credits</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Expires</th>
+                </tr>
+              </thead>
               <tbody>
                 {orgLedger.holds.map((hold) => (
                   <tr key={String(hold.hold_id)}>
-                    <td><code>{String(hold.run_id ?? "")}</code></td>
-                    <td><code>{String(hold.workspace_id ?? "")}</code></td>
+                    <td>
+                      <code>{String(hold.run_id ?? "")}</code>
+                    </td>
+                    <td>
+                      <code>{String(hold.workspace_id ?? "")}</code>
+                    </td>
                     <td>{creditMoney(n(hold.credits))}</td>
                     <td>{String(hold.status ?? "")}</td>
                     <td>{moneyDate(Date.parse(String(hold.created_at ?? "")) || 0)}</td>
@@ -1334,29 +1691,63 @@ function LedgerTab({
 
             <h3>Ledger</h3>
             <table className="operator-table">
-              <thead><tr><th>When</th><th>Kind</th><th>Amount</th><th>Balance</th><th>Run</th><th>Phases</th><th>Actor / reason</th><th>Links</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Kind</th>
+                  <th>Amount</th>
+                  <th>Balance</th>
+                  <th>Run</th>
+                  <th>Phases</th>
+                  <th>Actor / reason</th>
+                  <th>Links</th>
+                </tr>
+              </thead>
               <tbody>
                 {orgLedger.ledger.map((entry) => (
                   <tr key={entry.entryId}>
                     <td>{moneyDate(Date.parse(entry.createdAt) || 0)}</td>
-                    <td><strong>{entry.kind}</strong></td>
+                    <td>
+                      <strong>{entry.kind}</strong>
+                    </td>
                     <td>{creditMoney(entry.credits)}</td>
                     <td>{creditMoney(entry.balanceAfter)}</td>
-                    <td><code>{entry.runId || "-"}</code></td>
+                    <td>
+                      <code>{entry.runId || "-"}</code>
+                    </td>
                     <td>{phaseSummary(entry.breakdown)}</td>
-                    <td>{entry.actorType}{entry.actorId ? ` / ${entry.actorId}` : ""}{entry.reason ? ` · ${entry.reason}` : ""}</td>
-                    <td><code>{entry.holdId || entry.jobId || entry.sessionId || entry.lotId || "-"}</code></td>
+                    <td>
+                      {entry.actorType}
+                      {entry.actorId ? ` / ${entry.actorId}` : ""}
+                      {entry.reason ? ` · ${entry.reason}` : ""}
+                    </td>
+                    <td>
+                      <code>
+                        {entry.holdId || entry.jobId || entry.sessionId || entry.lotId || "-"}
+                      </code>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
 
             <p className="operator-muted">
-              Cloud: {orgLedger.jobs.length} jobs · {orgLedger.sessions.length} sessions · {orgLedger.usage.length} usage rows. Provider cost {creditMoney(orgLedger.ledger.reduce((sum, entry) => sum + entry.providerCostMicros / 1000, 0))} · User charge {creditMoney(orgLedger.ledger.reduce((sum, entry) => sum + entry.retailCostMicros / 1000, 0))}.
+              Cloud: {orgLedger.jobs.length} jobs · {orgLedger.sessions.length} sessions ·{" "}
+              {orgLedger.usage.length} usage rows. Provider cost{" "}
+              {creditMoney(
+                orgLedger.ledger.reduce((sum, entry) => sum + entry.providerCostMicros / 1000, 0),
+              )}{" "}
+              · User charge{" "}
+              {creditMoney(
+                orgLedger.ledger.reduce((sum, entry) => sum + entry.retailCostMicros / 1000, 0),
+              )}
+              .
             </p>
           </>
         ) : (
-          <p className="operator-muted">Choose an organization and load its full credit lifecycle.</p>
+          <p className="operator-muted">
+            Choose an organization and load its full credit lifecycle.
+          </p>
         )}
       </section>
     </div>
@@ -1408,11 +1799,28 @@ function OrganizationsTab({
         <h2>Organizations</h2>
         {error ? <PanelError message={error} /> : null}
         <table className="operator-table">
-          <thead><tr><th>Name</th><th>Plan</th><th>Status</th><th>Credits</th><th>Members</th><th>Workspaces</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Plan</th>
+              <th>Status</th>
+              <th>Credits</th>
+              <th>Members</th>
+              <th>Workspaces</th>
+            </tr>
+          </thead>
           <tbody>
             {orgs.map((org) => (
-              <tr key={org.orgId} className={selected?.orgId === org.orgId ? "selected" : ""} onClick={() => onSelect(org)}>
-                <td><strong>{org.name}</strong><br /><span className="operator-muted">{org.orgId}</span></td>
+              <tr
+                key={org.orgId}
+                className={selected?.orgId === org.orgId ? "selected" : ""}
+                onClick={() => onSelect(org)}
+              >
+                <td>
+                  <strong>{org.name}</strong>
+                  <br />
+                  <span className="operator-muted">{org.orgId}</span>
+                </td>
                 <td>{org.billing.sku.replace("plan_", "")}</td>
                 <td>{org.billing.status}</td>
                 <td>{org.wallet.balanceCredits.toLocaleString()}</td>
@@ -1428,35 +1836,62 @@ function OrganizationsTab({
         {selected ? (
           <div className="operator-stack">
             <strong>{selected.name}</strong>
-            <span className="operator-muted">Plan ends {moneyDate(selected.billing.periodEndMs)}</span>
-            <label className="operator-field">Plan
+            <span className="operator-muted">
+              Plan ends {moneyDate(selected.billing.periodEndMs)}
+            </span>
+            <label className="operator-field">
+              Plan
               <select value={grantSku} onChange={(event) => setGrantSku(event.target.value)}>
                 <option value="plan_pro">Pro</option>
                 <option value="plan_agency">Agency</option>
               </select>
             </label>
-            <label className="operator-field">Days (0 = no expiry)
-              <input value={grantDays} onChange={(event) => setGrantDays(event.target.value)} inputMode="numeric" />
+            <label className="operator-field">
+              Days (0 = no expiry)
+              <input
+                value={grantDays}
+                onChange={(event) => setGrantDays(event.target.value)}
+                inputMode="numeric"
+              />
             </label>
             <div className="operator-row-actions">
-              <button className="btn primary sm" onClick={onGrant}>Grant plan</button>
-              <button className="btn ghost sm" onClick={onFree}>Set Free</button>
+              <button className="btn primary sm" onClick={onGrant}>
+                Grant plan
+              </button>
+              <button className="btn ghost sm" onClick={onFree}>
+                Set Free
+              </button>
             </div>
             <hr />
-            <label className="operator-field">Credits
-              <input value={creditAmount} onChange={(event) => setCreditAmount(event.target.value)} inputMode="numeric" />
+            <label className="operator-field">
+              Credits
+              <input
+                value={creditAmount}
+                onChange={(event) => setCreditAmount(event.target.value)}
+                inputMode="numeric"
+              />
             </label>
-            <label className="operator-field">Reason
-              <input value={creditReason} onChange={(event) => setCreditReason(event.target.value)} />
+            <label className="operator-field">
+              Reason
+              <input
+                value={creditReason}
+                onChange={(event) => setCreditReason(event.target.value)}
+              />
             </label>
             <div className="operator-row-actions">
-              <button className="btn sm" onClick={onCredits}>Add credits</button>
-              <button className="btn ghost sm" onClick={onReconcile}>Review plan credits</button>
+              <button className="btn sm" onClick={onCredits}>
+                Add credits
+              </button>
+              <button className="btn ghost sm" onClick={onReconcile}>
+                Review plan credits
+              </button>
             </div>
             <hr />
             <div className="operator-row-actions">
               <strong>Workspaces</strong>
-              <button className="btn sm" onClick={onWorkspace}>Create workspace</button>
+              <button className="btn sm" onClick={onWorkspace}>
+                Create workspace
+              </button>
             </div>
             <span className="operator-muted">
               {selected.workspaces.length} / {selected.billing.workspaceLimit} used
@@ -1464,11 +1899,15 @@ function OrganizationsTab({
             {selected.workspaces.map((workspace) => (
               <div key={workspace.id} className="operator-row">
                 <span>{workspace.name}</span>
-                <span className="operator-muted">{workspace.personal ? "personal" : "client"} · {workspace.status}</span>
+                <span className="operator-muted">
+                  {workspace.personal ? "personal" : "client"} · {workspace.status}
+                </span>
               </div>
             ))}
           </div>
-        ) : <p className="operator-muted">Select an organization.</p>}
+        ) : (
+          <p className="operator-muted">Select an organization.</p>
+        )}
       </aside>
     </div>
   );
@@ -1502,7 +1941,16 @@ function AccountsTab({
         <h2>Accounts</h2>
         {error ? <PanelError message={error} /> : null}
         <table className="operator-table">
-          <thead><tr><th>Account</th><th>Plan</th><th>Status</th><th>Devices</th><th>Billing</th><th>Last active</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>Plan</th>
+              <th>Status</th>
+              <th>Devices</th>
+              <th>Billing</th>
+              <th>Last active</th>
+            </tr>
+          </thead>
           <tbody>
             {accounts.map((account) => (
               <tr
@@ -1510,12 +1958,26 @@ function AccountsTab({
                 className={selectedId === account.id ? "selected" : ""}
                 onClick={() => onSelect(account.id)}
               >
-                <td><strong>{account.displayLabel || account.id}</strong><br /><span className="operator-muted">{account.id}</span></td>
+                <td>
+                  <strong>{account.displayLabel || account.id}</strong>
+                  <br />
+                  <span className="operator-muted">{account.id}</span>
+                </td>
                 <td>{account.plan}</td>
-                <td>{account.suspended ? <span className="badge red">suspended</span> : <span className="badge green">active</span>}</td>
-                <td>{account.deviceActive}/{account.deviceTotal}</td>
+                <td>
+                  {account.suspended ? (
+                    <span className="badge red">suspended</span>
+                  ) : (
+                    <span className="badge green">active</span>
+                  )}
+                </td>
+                <td>
+                  {account.deviceActive}/{account.deviceTotal}
+                </td>
                 <td>{account.subscriptionStatus}</td>
-                <td>{account.lastActiveMs ? new Date(account.lastActiveMs).toLocaleDateString() : "-"}</td>
+                <td>
+                  {account.lastActiveMs ? new Date(account.lastActiveMs).toLocaleDateString() : "-"}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -1524,17 +1986,22 @@ function AccountsTab({
       <aside className="operator-panel">
         <h2>Account detail</h2>
         {!detail ? (
-          <p className="operator-muted">Select an account to inspect plan, devices, anomalies, and audit.</p>
+          <p className="operator-muted">
+            Select an account to inspect plan, devices, anomalies, and audit.
+          </p>
         ) : (
           <div className="operator-stack">
             <strong>{detail.account.displayLabel || detail.account.id}</strong>
             <span className="operator-muted">{detail.account.id}</span>
             <p>
               Plan: <strong>{detail.account.plan}</strong>
-              {detail.account.proExpiresAtMs ? ` until ${moneyDate(detail.account.proExpiresAtMs)}` : ""}
+              {detail.account.proExpiresAtMs
+                ? ` until ${moneyDate(detail.account.proExpiresAtMs)}`
+                : ""}
             </p>
             <p className="operator-muted">
-              Cloud: {detail.account.cloudPack || "none"} · {detail.account.cloudMachineCount || 0} machine(s) · {detail.account.cloudScheduleCount || 0} schedule(s)
+              Cloud: {detail.account.cloudPack || "none"} · {detail.account.cloudMachineCount || 0}{" "}
+              machine(s) · {detail.account.cloudScheduleCount || 0} schedule(s)
             </p>
             {detail.account.suspended ? (
               <p className="operator-error">
@@ -1546,21 +2013,35 @@ function AccountsTab({
               <div>
                 <strong>Anomalies</strong>
                 {detail.anomalies.map((item) => (
-                  <p key={item.key} className="operator-muted">{item.severity}: {item.message}</p>
+                  <p key={item.key} className="operator-muted">
+                    {item.severity}: {item.message}
+                  </p>
                 ))}
               </div>
             ) : null}
             <div className="operator-row-actions">
               {detail.account.suspended ? (
-                <button className="btn sm" onClick={() => onAction(detail.account.id, "unsuspend")} disabled={busy === detail.account.id}>
+                <button
+                  className="btn sm"
+                  onClick={() => onAction(detail.account.id, "unsuspend")}
+                  disabled={busy === detail.account.id}
+                >
                   Unsuspend
                 </button>
               ) : (
-                <button className="btn sm" onClick={() => onAction(detail.account.id, "suspend")} disabled={busy === detail.account.id}>
+                <button
+                  className="btn sm"
+                  onClick={() => onAction(detail.account.id, "suspend")}
+                  disabled={busy === detail.account.id}
+                >
                   Suspend
                 </button>
               )}
-              <button className="btn danger sm" onClick={() => onAction(detail.account.id, "delete")} disabled={busy === detail.account.id}>
+              <button
+                className="btn danger sm"
+                onClick={() => onAction(detail.account.id, "delete")}
+                disabled={busy === detail.account.id}
+              >
                 Delete account
               </button>
             </div>
@@ -1572,14 +2053,20 @@ function AccountsTab({
                 <div>
                   <strong>{device.name || device.deviceId}</strong>
                   <p className="operator-muted">
-                    {device.platform} · {device.client || "unknown"} · {device.status} · {device.lastCountry || "unknown country"}
+                    {device.platform} · {device.client || "unknown"} · {device.status} ·{" "}
+                    {device.lastCountry || "unknown country"}
                   </p>
                   <p className="operator-muted">
-                    seen {device.lastSeenMs ? moneyDate(device.lastSeenMs) : "never"} · {device.signInCount} sign-in(s)
+                    seen {device.lastSeenMs ? moneyDate(device.lastSeenMs) : "never"} ·{" "}
+                    {device.signInCount} sign-in(s)
                   </p>
                 </div>
                 {device.status !== "revoked" ? (
-                  <button className="btn ghost sm" onClick={() => onRevoke(detail.account.id, device.deviceId)} disabled={busy === device.deviceId}>
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => onRevoke(detail.account.id, device.deviceId)}
+                    disabled={busy === device.deviceId}
+                  >
                     Revoke
                   </button>
                 ) : null}
@@ -1589,7 +2076,8 @@ function AccountsTab({
             <strong>Audit</strong>
             {detail.audit.slice(0, 12).map((event, index) => (
               <p key={`${event.event}-${event.atMs}-${index}`} className="operator-muted">
-                {moneyDate(event.atMs)} · {event.event}{event.deviceId ? ` · ${event.deviceId}` : ""}
+                {moneyDate(event.atMs)} · {event.event}
+                {event.deviceId ? ` · ${event.deviceId}` : ""}
               </p>
             ))}
           </div>
@@ -1618,27 +2106,54 @@ function InstallsTab({
       <h2>Anonymous installs</h2>
       {error ? <PanelError message={error} /> : null}
       <table className="operator-table">
-        <thead><tr><th>Install</th><th>Account</th><th>Version</th><th>OS</th><th>Country</th><th>Seen</th><th>Status</th><th></th></tr></thead>
+        <thead>
+          <tr>
+            <th>Install</th>
+            <th>Account</th>
+            <th>Version</th>
+            <th>OS</th>
+            <th>Country</th>
+            <th>Seen</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
         <tbody>
           {installs.map((install) => (
             <tr key={install.installId}>
-              <td><code>{install.installId}</code></td>
-              <td><span className="operator-muted">{install.accountId || "anonymous"}</span></td>
+              <td>
+                <code>{install.installId}</code>
+              </td>
+              <td>
+                <span className="operator-muted">{install.accountId || "anonymous"}</span>
+              </td>
               <td>{install.appVersion || "-"}</td>
               <td>{install.os || "-"}</td>
               <td>{install.country || "-"}</td>
               <td>{install.lastSeenMs ? moneyDate(install.lastSeenMs) : "-"}</td>
-              <td>{install.suspended ? <span className="badge red">suspended</span> : <span className="badge green">active</span>}</td>
+              <td>
+                {install.suspended ? (
+                  <span className="badge red">suspended</span>
+                ) : (
+                  <span className="badge green">active</span>
+                )}
+              </td>
               <td>
                 <div className="operator-row-actions">
                   <button
                     className="btn ghost sm"
                     disabled={busy === install.installId}
-                    onClick={() => onAction(install.installId, install.suspended ? "unsuspend" : "suspend")}
+                    onClick={() =>
+                      onAction(install.installId, install.suspended ? "unsuspend" : "suspend")
+                    }
                   >
                     {install.suspended ? "Unsuspend" : "Suspend"}
                   </button>
-                  <button className="btn danger sm" disabled={busy === install.installId} onClick={() => onAction(install.installId, "delete")}>
+                  <button
+                    className="btn danger sm"
+                    disabled={busy === install.installId}
+                    onClick={() => onAction(install.installId, "delete")}
+                  >
                     Delete
                   </button>
                 </div>
@@ -1662,7 +2177,13 @@ function AnnouncementsTab({
 }: {
   broadcasts: BroadcastView[];
   draft: { title: string; body: string; priority: string; audience: string; link: string };
-  setDraft: (value: { title: string; body: string; priority: string; audience: string; link: string }) => void;
+  setDraft: (value: {
+    title: string;
+    body: string;
+    priority: string;
+    audience: string;
+    link: string;
+  }) => void;
   loading: boolean;
   error?: string;
   onPublish: () => void;
@@ -1681,27 +2202,47 @@ function AnnouncementsTab({
               <strong>{item.title}</strong>
               <p>{item.body}</p>
               <p className="operator-muted">
-                {item.priority} · {(item.audiences ?? []).join(", ") || "everyone"} · {moneyDate(item.createdAtMs)}
+                {item.priority} · {(item.audiences ?? []).join(", ") || "everyone"} ·{" "}
+                {moneyDate(item.createdAtMs)}
               </p>
             </div>
-            <button className="btn danger sm" onClick={() => onDelete(item.id)}>Delete</button>
+            <button className="btn danger sm" onClick={() => onDelete(item.id)}>
+              Delete
+            </button>
           </div>
         ))}
       </section>
       <aside className="operator-panel">
         <h2>New announcement</h2>
         <div className="operator-stack">
-          <input placeholder="Title" value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-          <textarea placeholder="Message" rows={5} value={draft.body} onChange={(event) => setDraft({ ...draft, body: event.target.value })} />
-          <label className="operator-field">Priority
-            <select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value })}>
+          <input
+            placeholder="Title"
+            value={draft.title}
+            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+          />
+          <textarea
+            placeholder="Message"
+            rows={5}
+            value={draft.body}
+            onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+          />
+          <label className="operator-field">
+            Priority
+            <select
+              value={draft.priority}
+              onChange={(event) => setDraft({ ...draft, priority: event.target.value })}
+            >
               <option value="low">Low</option>
               <option value="normal">Normal</option>
               <option value="high">High</option>
             </select>
           </label>
-          <label className="operator-field">Audience
-            <select value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })}>
+          <label className="operator-field">
+            Audience
+            <select
+              value={draft.audience}
+              onChange={(event) => setDraft({ ...draft, audience: event.target.value })}
+            >
               <option value="all">Everyone</option>
               <option value="free">Free</option>
               <option value="pro">Pro</option>
@@ -1709,8 +2250,16 @@ function AnnouncementsTab({
               <option value="client_seats">Client seats</option>
             </select>
           </label>
-          <input placeholder="Follow-up link (optional)" value={draft.link} onChange={(event) => setDraft({ ...draft, link: event.target.value })} />
-          <button className="btn primary sm" onClick={onPublish} disabled={!draft.title.trim() || !draft.body.trim()}>
+          <input
+            placeholder="Follow-up link (optional)"
+            value={draft.link}
+            onChange={(event) => setDraft({ ...draft, link: event.target.value })}
+          />
+          <button
+            className="btn primary sm"
+            onClick={onPublish}
+            disabled={!draft.title.trim() || !draft.body.trim()}
+          >
             Publish
           </button>
         </div>
@@ -1755,7 +2304,8 @@ function AiTab({
         <h2>Managed AI providers</h2>
         {error ? <PanelError message={error} /> : null}
         <div className="operator-routing">
-          <label className="operator-field">Routing mode
+          <label className="operator-field">
+            Routing mode
             <select
               value={route.mode}
               onChange={(event) => onRoute(event.target.value, route.providerId)}
@@ -1765,14 +2315,17 @@ function AiTab({
             </select>
           </label>
           {route.mode === "pinned" ? (
-            <label className="operator-field">Pinned provider
+            <label className="operator-field">
+              Pinned provider
               <select
                 value={route.providerId ?? ""}
                 onChange={(event) => onRoute("pinned", event.target.value)}
               >
                 <option value="">Choose provider</option>
                 {providers.map((provider) => (
-                  <option key={provider.providerId} value={provider.providerId}>{provider.label}</option>
+                  <option key={provider.providerId} value={provider.providerId}>
+                    {provider.label}
+                  </option>
                 ))}
               </select>
             </label>
@@ -1781,17 +2334,62 @@ function AiTab({
         {providers.map((provider, index) => (
           <div key={provider.providerId} className="operator-provider">
             <div>
-              <strong>{index + 1}. {provider.label}</strong>
-              <p className="operator-muted">{provider.baseUrl} · {provider.model || "no model selected"} · {provider.enabled ? "enabled" : "disabled"} · {provider.supportsZdr ? "ZDR" : "standard"}</p>
-              <p className="operator-muted">{provider.apiKeyRef || "no key"} · {provider.lastTestStatus || "not tested"} · {provider.availableModels.length} models</p>
+              <strong>
+                {index + 1}. {provider.label}
+              </strong>
+              <p className="operator-muted">
+                {provider.baseUrl} · {provider.model || "no model selected"} ·{" "}
+                {provider.enabled ? "enabled" : "disabled"} ·{" "}
+                {provider.supportsZdr ? "ZDR" : "standard"}
+              </p>
+              <p className="operator-muted">
+                {provider.apiKeyRef || "no key"} · {provider.lastTestStatus || "not tested"} ·{" "}
+                {provider.availableModels.length} models
+              </p>
             </div>
             <div className="operator-row-actions">
-              <button className="btn ghost sm" onClick={() => onMove(index, index - 1)} disabled={index === 0} aria-label="Move up"><ArrowUp size={13} /></button>
-              <button className="btn ghost sm" onClick={() => onMove(index, index + 1)} disabled={index === providers.length - 1} aria-label="Move down"><ArrowDown size={13} /></button>
-              <button className="btn sm" onClick={() => setDraft({ id: provider.providerId, label: provider.label, baseUrl: provider.baseUrl, apiKey: "", model: provider.model, enabled: provider.enabled, supportsZdr: provider.supportsZdr, models: provider.availableModels })}>Edit</button>
-              <button className="btn ghost sm" onClick={() => onTest(provider.providerId)}>Test</button>
-              <button className="btn ghost sm" onClick={() => onRefreshModels(provider)}>Models</button>
-              <button className="btn danger sm" onClick={() => onDelete(provider.providerId)}>Delete</button>
+              <button
+                className="btn ghost sm"
+                onClick={() => onMove(index, index - 1)}
+                disabled={index === 0}
+                aria-label="Move up"
+              >
+                <ArrowUp size={13} />
+              </button>
+              <button
+                className="btn ghost sm"
+                onClick={() => onMove(index, index + 1)}
+                disabled={index === providers.length - 1}
+                aria-label="Move down"
+              >
+                <ArrowDown size={13} />
+              </button>
+              <button
+                className="btn sm"
+                onClick={() =>
+                  setDraft({
+                    id: provider.providerId,
+                    label: provider.label,
+                    baseUrl: provider.baseUrl,
+                    apiKey: "",
+                    model: provider.model,
+                    enabled: provider.enabled,
+                    supportsZdr: provider.supportsZdr,
+                    models: provider.availableModels,
+                  })
+                }
+              >
+                Edit
+              </button>
+              <button className="btn ghost sm" onClick={() => onTest(provider.providerId)}>
+                Test
+              </button>
+              <button className="btn ghost sm" onClick={() => onRefreshModels(provider)}>
+                Models
+              </button>
+              <button className="btn danger sm" onClick={() => onDelete(provider.providerId)}>
+                Delete
+              </button>
             </div>
           </div>
         ))}
@@ -1799,25 +2397,69 @@ function AiTab({
       <aside className="operator-panel">
         <h2>{draft.id ? "Edit provider" : "Add provider"}</h2>
         <div className="operator-stack">
-          <input placeholder="Label (e.g. OpenCode Go)" value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
-          <input placeholder="Base URL (e.g. https://api.provider.com/v1)" value={draft.baseUrl} onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })} />
-          <input type="password" placeholder={draft.id ? "New API key (leave blank to keep)" : "API key"} value={draft.apiKey} onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} />
+          <input
+            placeholder="Label (e.g. OpenCode Go)"
+            value={draft.label}
+            onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+          />
+          <input
+            placeholder="Base URL (e.g. https://api.provider.com/v1)"
+            value={draft.baseUrl}
+            onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+          />
+          <input
+            type="password"
+            placeholder={draft.id ? "New API key (leave blank to keep)" : "API key"}
+            value={draft.apiKey}
+            onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
+          />
           {draft.id && draft.models.length > 0 ? (
-            <label className="operator-field">Model
-              <select value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })}>
+            <label className="operator-field">
+              Model
+              <select
+                value={draft.model}
+                onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+              >
                 {draft.models.map((model) => (
-                  <option key={model.id} value={model.id}>{model.label && model.label !== model.id ? `${model.label} (${model.id})` : model.id}</option>
+                  <option key={model.id} value={model.id}>
+                    {model.label && model.label !== model.id
+                      ? `${model.label} (${model.id})`
+                      : model.id}
+                  </option>
                 ))}
               </select>
             </label>
           ) : null}
-          <label className="operator-check"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> Enabled</label>
-          <label className="operator-check"><input type="checkbox" checked={draft.supportsZdr} onChange={(event) => setDraft({ ...draft, supportsZdr: event.target.checked })} /> Supports zero retention</label>
-          <button className="btn primary sm" onClick={onSave} disabled={busy || !draft.label.trim() || !draft.baseUrl.trim()}>
+          <label className="operator-check">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
+            />{" "}
+            Enabled
+          </label>
+          <label className="operator-check">
+            <input
+              type="checkbox"
+              checked={draft.supportsZdr}
+              onChange={(event) => setDraft({ ...draft, supportsZdr: event.target.checked })}
+            />{" "}
+            Supports zero retention
+          </label>
+          <button
+            className="btn primary sm"
+            onClick={onSave}
+            disabled={busy || !draft.label.trim() || !draft.baseUrl.trim()}
+          >
             {busy ? "Saving…" : draft.id ? "Save provider" : "Save & discover models"}
           </button>
-          <button className="btn ghost sm" onClick={() => setDraft(EMPTY_PROVIDER)}>Clear</button>
-          <p className="operator-muted">Only label, base URL, and API key are required. Models are read from the provider automatically.</p>
+          <button className="btn ghost sm" onClick={() => setDraft(EMPTY_PROVIDER)}>
+            Clear
+          </button>
+          <p className="operator-muted">
+            Only label, base URL, and API key are required. Models are read from the provider
+            automatically.
+          </p>
         </div>
       </aside>
     </div>
@@ -1835,6 +2477,11 @@ function VaultTab({
   onSave,
   onTest,
   onDelete,
+  smtp,
+  emailBusy,
+  smtpError,
+  onApplySmtp,
+  onTestEmail,
 }: {
   vault: VaultView[];
   catalog: VaultCatalogKey[];
@@ -1846,6 +2493,11 @@ function VaultTab({
   onSave: () => void;
   onTest: (id: string) => void;
   onDelete: (id: string) => void;
+  smtp: SmtpStatusView | null;
+  emailBusy: string;
+  smtpError?: string;
+  onApplySmtp: () => void;
+  onTestEmail: () => void;
 }) {
   if (loading && catalog.length === 0) return <Skeleton rows={5} />;
   const groups = [...new Set(catalog.map((entry) => entry.group))];
@@ -1855,11 +2507,25 @@ function VaultTab({
         <h2>Secret vault</h2>
         {error ? <PanelError message={error} /> : null}
         <table className="operator-table">
-          <thead><tr><th>Key</th><th>Environment</th><th>Hint</th><th>Status</th><th>Rotated</th><th>Test</th><th /></tr></thead>
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Environment</th>
+              <th>Hint</th>
+              <th>Status</th>
+              <th>Rotated</th>
+              <th>Test</th>
+              <th />
+            </tr>
+          </thead>
           <tbody>
             {vault.map((item) => (
               <tr key={item.keyId}>
-                <td><strong>{item.keyId}</strong><br /><span className="operator-muted">{item.label}</span></td>
+                <td>
+                  <strong>{item.keyId}</strong>
+                  <br />
+                  <span className="operator-muted">{item.label}</span>
+                </td>
                 <td>{item.environment}</td>
                 <td>{item.hint}</td>
                 <td>{item.status}</td>
@@ -1867,8 +2533,12 @@ function VaultTab({
                 <td>{item.lastTestStatus || "—"}</td>
                 <td>
                   <div className="operator-row-actions">
-                    <button className="btn ghost sm" onClick={() => onTest(item.keyId)}>Test</button>
-                    <button className="btn danger sm" onClick={() => onDelete(item.keyId)}>Delete</button>
+                    <button className="btn ghost sm" onClick={() => onTest(item.keyId)}>
+                      Test
+                    </button>
+                    <button className="btn danger sm" onClick={() => onDelete(item.keyId)}>
+                      Delete
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -1880,31 +2550,161 @@ function VaultTab({
       <aside className="operator-panel">
         <h2>Add or rotate secret</h2>
         <div className="operator-stack">
-          <label className="operator-field">Key
+          <label className="operator-field">
+            Key
             <select value={draft.keyId} onChange={(event) => onChoose(event.target.value)}>
               <option value="">Choose a key…</option>
               {groups.map((group) => (
                 <optgroup key={group} label={group}>
-                  {catalog.filter((entry) => entry.group === group).map((entry) => (
-                    <option key={entry.keyId} value={entry.keyId}>
-                      {entry.label} {entry.configured ? "(configured)" : "(missing)"}
-                    </option>
-                  ))}
+                  {catalog
+                    .filter((entry) => entry.group === group)
+                    .map((entry) => (
+                      <option key={entry.keyId} value={entry.keyId}>
+                        {entry.label} {entry.configured ? "(configured)" : "(missing)"}
+                      </option>
+                    ))}
                 </optgroup>
               ))}
             </select>
           </label>
-          <input placeholder="Label" value={draft.label} onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
-          <input type="password" placeholder="Secret value" value={draft.value} onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
-          <button className="btn primary sm" onClick={onSave} disabled={!draft.keyId || !draft.value}>Save secret</button>
-          <p className="operator-muted">Only choose a key, then enter its label and secret. Environment and provider come from the catalog. AI provider keys are created automatically.</p>
+          <input
+            placeholder="Label"
+            value={draft.label}
+            onChange={(event) => setDraft({ ...draft, label: event.target.value })}
+          />
+          <input
+            type="password"
+            placeholder="Secret value"
+            value={draft.value}
+            onChange={(event) => setDraft({ ...draft, value: event.target.value })}
+          />
+          <button
+            className="btn primary sm"
+            onClick={onSave}
+            disabled={!draft.keyId || !draft.value}
+          >
+            Save secret
+          </button>
+          <p className="operator-muted">
+            Only choose a key, then enter its label and secret. Environment and provider come from
+            the catalog. AI provider keys are created automatically.
+          </p>
+        </div>
+        <div className="operator-stack" style={{ marginTop: "1.5rem" }}>
+          <h2>Email delivery</h2>
+          {smtpError ? <PanelError message={smtpError} /> : null}
+          <p className="operator-muted">
+            SMTP sends Supabase sign-in email. Lead alerts use the Cloudflare binding to
+            hello@keresruntime.com. Outbound sender is <strong>verify@mail.keresruntime.com</strong>
+            .
+          </p>
+          {smtp ? (
+            <p className="operator-muted">
+              SMTP {smtp.configured ? "configured" : "not configured"} · {smtp.host || "-"}:
+              {smtp.port || "-"} · sender {smtp.from} · management token{" "}
+              {smtp.managementTokenConfigured ? "present" : "missing"} · lead transport{" "}
+              {smtp.leadTransportConfigured ? "present" : "missing"} · alert to {smtp.leadRecipient}
+            </p>
+          ) : null}
+          <div className="operator-row-actions">
+            <button className="btn primary sm" disabled={emailBusy !== ""} onClick={onApplySmtp}>
+              {emailBusy === "apply" ? "Applying..." : "Save & apply to sign-in"}
+            </button>
+            <button className="btn sm" disabled={emailBusy !== ""} onClick={onTestEmail}>
+              {emailBusy === "test" ? "Sending..." : "Send test alert"}
+            </button>
+          </div>
+          <p className="operator-muted">
+            Save the SMTP_* keys above first, then apply. Test alert goes to hello@keresruntime.com.
+          </p>
         </div>
       </aside>
     </div>
   );
 }
 
-function AuditTab({ audit, kpis, loading, error }: { audit: AuditView[]; kpis: { adminActions: number }; loading: boolean; error?: string }) {
+function LeadsTab({
+  leads,
+  loading,
+  error,
+  onStatus,
+}: {
+  leads: LeadView[];
+  loading: boolean;
+  error?: string;
+  onStatus: (id: string, status: LeadView["status"]) => void;
+}) {
+  if (loading && leads.length === 0) return <Skeleton rows={5} />;
+  return (
+    <section className="operator-panel">
+      <h2>Website build requests</h2>
+      {error ? <PanelError message={error} /> : null}
+      <p className="operator-muted">
+        Submitted from keresruntime.com. Alerts go to hello@keresruntime.com.
+      </p>
+      <table className="operator-table">
+        <thead>
+          <tr>
+            <th>Received</th>
+            <th>Contact</th>
+            <th>Task</th>
+            <th>Frequency</th>
+            <th>Email alert</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {leads.map((lead) => (
+            <tr key={lead.requestId}>
+              <td>{moneyDate(lead.createdAtMs)}</td>
+              <td>
+                <strong>{lead.email}</strong>
+                <br />
+                <span className="operator-muted">{lead.site || "-"}</span>
+              </td>
+              <td>{lead.task}</td>
+              <td>{lead.frequency}</td>
+              <td>
+                {lead.emailAlertStatus}
+                {lead.emailAlertError ? (
+                  <>
+                    <br />
+                    <span className="operator-error">{lead.emailAlertError}</span>
+                  </>
+                ) : null}
+              </td>
+              <td>
+                <select
+                  value={lead.status}
+                  onChange={(event) =>
+                    onStatus(lead.requestId, event.target.value as LeadView["status"])
+                  }
+                >
+                  <option value="new">New</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="closed">Closed</option>
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {leads.length === 0 ? <p className="operator-muted">No build requests yet.</p> : null}
+    </section>
+  );
+}
+
+function AuditTab({
+  audit,
+  kpis,
+  loading,
+  error,
+}: {
+  audit: AuditView[];
+  kpis: { adminActions: number };
+  loading: boolean;
+  error?: string;
+}) {
   if (loading && audit.length === 0) return <Skeleton rows={6} />;
   return (
     <section className="operator-panel">
@@ -1912,16 +2712,36 @@ function AuditTab({ audit, kpis, loading, error }: { audit: AuditView[]; kpis: {
       {error ? <PanelError message={error} /> : null}
       <div className="operator-kpis operator-kpis-small">
         <Kpi icon={Activity} label="Events" value={audit.length} detail="latest window" />
-        <Kpi icon={ShieldCheck} label="Admin changes" value={kpis.adminActions} detail="plans, vault, AI" />
-        <Kpi icon={Users} label="Actors" value={new Set(audit.map((event) => event.actor)).size} detail="operators/systems" />
+        <Kpi
+          icon={ShieldCheck}
+          label="Admin changes"
+          value={kpis.adminActions}
+          detail="plans, vault, AI"
+        />
+        <Kpi
+          icon={Users}
+          label="Actors"
+          value={new Set(audit.map((event) => event.actor)).size}
+          detail="operators/systems"
+        />
       </div>
       <table className="operator-table">
-        <thead><tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th><th>Org</th></tr></thead>
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Action</th>
+            <th>Actor</th>
+            <th>Target</th>
+            <th>Org</th>
+          </tr>
+        </thead>
         <tbody>
           {audit.map((event) => (
             <tr key={event.eventId}>
               <td>{moneyDate(event.atMs)}</td>
-              <td><strong>{event.action}</strong></td>
+              <td>
+                <strong>{event.action}</strong>
+              </td>
               <td>{event.actor}</td>
               <td>{event.target || "—"}</td>
               <td>{event.orgId || "—"}</td>
@@ -1933,25 +2753,57 @@ function AuditTab({ audit, kpis, loading, error }: { audit: AuditView[]; kpis: {
   );
 }
 
-function BillingTab({ billing, loading, error, onTest, onMode }: { billing: BillingStatus | null; loading: boolean; error?: string; onTest: () => void; onMode: (mode: "sandbox" | "live") => void }) {
+function BillingTab({
+  billing,
+  loading,
+  error,
+  onTest,
+  onMode,
+}: {
+  billing: BillingStatus | null;
+  loading: boolean;
+  error?: string;
+  onTest: () => void;
+  onMode: (mode: "sandbox" | "live") => void;
+}) {
   if (!billing) return <Skeleton rows={3} />;
   return (
     <section className="operator-panel">
       <h2>Billing</h2>
       {error ? <PanelError message={error} /> : null}
       <div className="operator-stack">
-        <p className={`badge ${billing.mode === "sandbox" ? "amber" : "green"}`}>{billing.mode} mode</p>
-        <p className="operator-muted">
-          Product {billing.productConfigured ? "configured" : "missing"} · Plans {billing.plansConfigured ? "configured" : "missing"} · Secret {billing.secretConfigured ? "present" : "missing"} · Public key {billing.publicKeyConfigured ? "present" : "missing"}
+        <p className={`badge ${billing.mode === "sandbox" ? "amber" : "green"}`}>
+          {billing.mode} mode
         </p>
-        {billing.missing.length ? <p className="operator-error">Missing: {billing.missing.join(", ")}</p> : null}
+        <p className="operator-muted">
+          Product {billing.productConfigured ? "configured" : "missing"} · Plans{" "}
+          {billing.plansConfigured ? "configured" : "missing"} · Secret{" "}
+          {billing.secretConfigured ? "present" : "missing"} · Public key{" "}
+          {billing.publicKeyConfigured ? "present" : "missing"}
+        </p>
+        {billing.missing.length ? (
+          <p className="operator-error">Missing: {billing.missing.join(", ")}</p>
+        ) : null}
         <div className="operator-row-actions">
-          <button className="btn primary sm" onClick={onTest}>Generate sandbox test checkout</button>
-          <button className="btn sm" onClick={() => onMode("sandbox")} disabled={loading}>Use sandbox</button>
-          <button className="btn danger sm" onClick={() => onMode("live")} disabled={loading}>Use live</button>
+          <button className="btn primary sm" onClick={onTest}>
+            Generate sandbox test checkout
+          </button>
+          <button className="btn sm" onClick={() => onMode("sandbox")} disabled={loading}>
+            Use sandbox
+          </button>
+          <button className="btn danger sm" onClick={() => onMode("live")} disabled={loading}>
+            Use live
+          </button>
         </div>
-        <p className="operator-muted">Use Freemius sandbox card 4242 4242 4242 4242. A sandbox purchase must write a sandbox webhook and credit the test organization.</p>
-        <p className="operator-muted">If Freemius says “live mode” after clicking Pay, the sandbox token was rejected. Store the PRODUCT secret and public keys (Product Settings → API &amp; Keys) in Vault as FREEMIUS_SECRET_KEY and FREEMIUS_PUBLIC_KEY. Developer API keys are not enough.</p>
+        <p className="operator-muted">
+          Use Freemius sandbox card 4242 4242 4242 4242. A sandbox purchase must write a sandbox
+          webhook and credit the test organization.
+        </p>
+        <p className="operator-muted">
+          If Freemius says “live mode” after clicking Pay, the sandbox token was rejected. Store the
+          PRODUCT secret and public keys (Product Settings → API &amp; Keys) in Vault as
+          FREEMIUS_SECRET_KEY and FREEMIUS_PUBLIC_KEY. Developer API keys are not enough.
+        </p>
       </div>
     </section>
   );
@@ -1977,13 +2829,3 @@ function Kpi({
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-

@@ -8,7 +8,13 @@
 // The lot lives in the same wallet as paid credits but is restricted to AI
 // usage, so the ledger has one balance and one set of invariants.
 
-import { CreditService, type CreditLot, monthEndMs, monthKey, FREE_AI_MONTHLY_CREDITS } from "./credits.js";
+import {
+  CreditService,
+  type CreditLot,
+  monthEndMs,
+  monthKey,
+  FREE_AI_MONTHLY_CREDITS,
+} from "./credits.js";
 
 export interface FreeAiClaimInput {
   orgId: string;

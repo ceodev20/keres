@@ -5,9 +5,7 @@ import { chromium } from "playwright-core";
 
 const BASE = process.env.KERES_APP_URL ?? "https://app.keresruntime.com";
 const KEY = process.env.KERES_OPERATOR_KEY ?? "";
-const CHROME =
-  process.env.KERES_CHROME ??
-  "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME = process.env.KERES_CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const OUT = "artifacts/e2e";
 
 if (!KEY) {
@@ -48,7 +46,9 @@ try {
 
   await page.setViewportSize({ width: 390, height: 900 });
   await page.waitForTimeout(500);
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
   if (overflow > 1) throw new Error(`Horizontal overflow on mobile: ${overflow}px`);
   await shot(page, "mobile");
   await page.setViewportSize({ width: 1440, height: 1100 });
@@ -77,11 +77,18 @@ try {
     }),
   );
   await page.route("**/api/v1/admin/ai/providers/order", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) }),
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true }),
+    }),
   );
   await page.getByRole("button", { name: /^AI$/ }).click();
   await page.getByText(/Managed AI providers/i).waitFor();
-  await page.getByRole("button", { name: /^Models$/ }).first().click();
+  await page
+    .getByRole("button", { name: /^Models$/ })
+    .first()
+    .click();
   await page.locator('option[value="mock-fast"]').waitFor({ state: "attached", timeout: 20000 });
   await shot(page, "ai");
 
@@ -96,7 +103,10 @@ try {
   await shot(page, "audit");
 
   await page.getByRole("button", { name: /^Billing$/ }).click();
-  await page.getByText(/Billing mode|Billing/i).first().waitFor();
+  await page
+    .getByText(/Billing mode|Billing/i)
+    .first()
+    .waitFor();
   await shot(page, "billing");
 
   if (errors.length > 0) throw new Error(`Page errors: ${errors.join("; ")}`);

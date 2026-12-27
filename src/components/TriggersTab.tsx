@@ -1,15 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  Copy,
-  Loader2,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Webhook,
-} from "lucide-react";
+import { Check, Copy, Loader2, Pause, Play, Plus, RefreshCw, Trash2, Webhook } from "lucide-react";
 
 import { Badge, Button, Card, ConfirmDialog, Field, Input, Modal, Select, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
@@ -41,6 +31,7 @@ export function TriggersTab({
   const [error, setError] = useState("");
   const [builderOpen, setBuilderOpen] = useState(openBuilder);
   const [busyId, setBusyId] = useState("");
+  const [checkingId, setCheckingId] = useState("");
   const [deleting, setDeleting] = useState<TaskTrigger | null>(null);
 
   const refresh = async () => {
@@ -70,6 +61,34 @@ export function TriggersTab({
   }, [openBuilder]);
 
   const localTasks = tasks.filter((task) => task.executionTarget !== "cloud");
+
+  const checkTriggerSample = async (trigger: TaskTrigger) => {
+    setCheckingId(trigger.triggerId);
+    try {
+      const sample = await sampleTaskTrigger(trigger.triggerId);
+      setTriggers((current) =>
+        current.map((item) =>
+          item.triggerId === trigger.triggerId
+            ? {
+                ...item,
+                sampleFields: sample.fields,
+                sampleAtMs: sample.sampleAtMs || item.sampleAtMs,
+              }
+            : item,
+        ),
+      );
+      if (sample.fields.length > 0) {
+        toast("success", `Event received: ${sample.fields.length} field(s) ready.`);
+      } else {
+        toast("info", "No event received yet. Send one to the webhook URL, then check again.");
+      }
+    } catch (cause) {
+      toast("error", cause instanceof Error ? cause.message : "Could not check the webhook.");
+    } finally {
+      setCheckingId("");
+    }
+  };
+
   const pauseOrResume = async (trigger: TaskTrigger) => {
     setBusyId(trigger.triggerId);
     try {
@@ -118,7 +137,10 @@ export function TriggersTab({
       </div>
 
       {error ? (
-        <p role="alert" className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
+        <p
+          role="alert"
+          className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger"
+        >
           {error}
         </p>
       ) : null}
@@ -192,6 +214,20 @@ export function TriggersTab({
                     ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={checkingId === trigger.triggerId}
+                      onClick={() => void checkTriggerSample(trigger)}
+                      title="Check for a received event"
+                    >
+                      {checkingId === trigger.triggerId ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={12} />
+                      )}
+                      Check
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"
@@ -273,7 +309,9 @@ function WebhookBuilder({
   const [hookUrl, setHookUrl] = useState("");
   const [signingSecret, setSigningSecret] = useState("");
   const [fields, setFields] = useState<TriggerSampleField[]>([]);
-  const [waiting, setWaiting] = useState(false);
+  const [, setWaiting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [lastCheckedAt, setLastCheckedAt] = useState(0);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const cancelled = useRef(false);
@@ -284,30 +322,40 @@ function WebhookBuilder({
     };
   }, []);
 
+  const checkSample = async (manual = false) => {
+    if (!trigger) return;
+    if (manual) setChecking(true);
+    try {
+      const sample = await sampleTaskTrigger(trigger.triggerId);
+      if (cancelled.current) return;
+      if (sample.fields.length > 0) {
+        setFields(sample.fields);
+        setWaiting(false);
+      } else {
+        setWaiting(true);
+        if (manual) {
+          toast("info", "No event received yet. Send one to the webhook URL, then check again.");
+        }
+      }
+      setLastCheckedAt(Date.now());
+    } catch (cause) {
+      if (!cancelled.current) {
+        setWaiting(true);
+        if (manual) {
+          setError(cause instanceof Error ? cause.message : "Could not check the webhook.");
+        }
+      }
+    } finally {
+      if (manual) setChecking(false);
+    }
+  };
+
   useEffect(() => {
     if (!trigger || fields.length > 0) return;
-    let active = true;
-    const poll = async () => {
-      try {
-        const sample = await sampleTaskTrigger(trigger.triggerId);
-        if (!active || cancelled.current) return;
-        if (sample.fields.length > 0) {
-          setFields(sample.fields);
-          setWaiting(false);
-        } else {
-          setWaiting(true);
-        }
-      } catch {
-        if (active) setWaiting(true);
-      }
-    };
-    void poll();
-    const handle = window.setInterval(() => void poll(), 2500);
-    return () => {
-      active = false;
-      window.clearInterval(handle);
-    };
-  }, [trigger, fields.length]);
+    void checkSample(false);
+    const handle = window.setInterval(() => void checkSample(false), 2500);
+    return () => window.clearInterval(handle);
+  }, [trigger, fields.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedTask = tasks.find((task) => task.id === taskId);
 
@@ -365,7 +413,10 @@ function WebhookBuilder({
         </div>
 
         {error ? (
-          <p role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <p
+            role="alert"
+            className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
+          >
             {error}
           </p>
         ) : null}
@@ -472,24 +523,43 @@ function WebhookBuilder({
               <pre className="mt-2 overflow-x-auto rounded-lg bg-surface2 p-2 text-[11px] text-muted">
                 {curlExample}
               </pre>
-              <p className="mt-2 flex items-center gap-2 text-xs text-muted">
-                {fields.length > 0 ? (
-                  <>
-                    <Check size={13} className="text-success" /> First event received.
-                  </>
-                ) : (
-                  <>
-                    <span className="relative flex h-2 w-2">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-60" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-500" />
-                    </span>
-                    {waiting ? "Waiting for the first event..." : "Waiting for the first event..."}
-                  </>
-                )}
-              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 text-xs text-muted">
+                  {fields.length > 0 ? (
+                    <>
+                      <Check size={13} className="text-success" /> First event received.
+                    </>
+                  ) : (
+                    <>
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-400 opacity-60" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-500" />
+                      </span>
+                      Waiting for the first event...
+                    </>
+                  )}
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={checking}
+                  onClick={() => void checkSample(true)}
+                  data-testid="webhook-check-now"
+                >
+                  {checking ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <RefreshCw size={12} />
+                  )}
+                  Check now
+                </Button>
+              </div>
               <p className="mt-1 text-[11px] text-faint">
                 Events during setup are saved as samples only; they do not run the task until you
                 activate.
+                {lastCheckedAt > 0
+                  ? ` Last checked ${new Date(lastCheckedAt).toLocaleTimeString()}.`
+                  : ""}
               </p>
             </div>
             <div className="flex justify-end gap-2">

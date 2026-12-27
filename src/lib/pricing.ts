@@ -29,7 +29,13 @@ export const PRICING_ROWS: PricingRow[] = [
   },
   { feature: "Bring your own server", guest: "—", free: "—", plus: "Free", pro: "Free" },
   { feature: "Camoufox (hardened browser)", guest: "—", free: "—", plus: "Yes", pro: "Yes" },
-  { feature: "App integrations (Gmail, Slack…)", guest: "Own key", free: "10/mo", plus: "In credits", pro: "In credits" },
+  {
+    feature: "App integrations (Gmail, Slack…)",
+    guest: "Own key",
+    free: "10/mo",
+    plus: "In credits",
+    pro: "In credits",
+  },
   { feature: "Local backups", guest: "—", free: "3", plus: "Unlimited", pro: "Unlimited" },
   { feature: "Priority support", guest: "—", free: "—", plus: "Yes", pro: "Yes" },
 ];

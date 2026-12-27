@@ -1,13 +1,4 @@
-import {
-  ArrowRight,
-  Bot,
-  Code2,
-  Download,
-  Globe2,
-  MonitorSmartphone,
-  Smartphone,
-  TerminalSquare,
-} from "lucide-react";
+import { ArrowRight, Bot, Download, Globe2, MonitorSmartphone, Smartphone } from "lucide-react";
 import { Link } from "react-router-dom";
 import { SiteLayout } from "../components/SiteLayout";
 
@@ -68,8 +59,7 @@ export function HubPage() {
           </h1>
           <p className="sub">
             Control a cloud browser from your phone, get the alerts that need you, and keep every
-            schedule in reach. Or build with the same profiles through the CLI, SDK, Playwright, and
-            agent tools.
+            schedule in reach. Or connect your agent through MCP and send results with webhooks.
           </p>
           <div className="hero-actions">
             <Link className="btn primary" to="/mobile">
@@ -125,47 +115,31 @@ export function HubPage() {
           <div className="section-head">
             <div>
               <p className="kicker">Tools for developers</p>
-              <h2 className="title">One runtime. Your language.</h2>
+              <h2 className="title">MCP and webhooks.</h2>
               <p className="lede">
-                Every developer surface talks to the same Keres Core. No second browser, no second
-                profile store, no hidden runtime.
+                Connect an AI agent to a governed browser profile over MCP, or send finished work
+                and alerts to the tools you already use with webhooks.
               </p>
             </div>
-            <Link className="btn ghost sm" to="/cli">
-              Start with the CLI <ArrowRight size={14} />
+            <Link className="btn ghost sm" to="/mcp">
+              MCP setup <ArrowRight size={14} />
             </Link>
           </div>
           <div className="grid two">
             <AppCard
-              icon={<TerminalSquare size={22} />}
-              title="Keres CLI"
-              body="Create profiles, run tasks, manage schedules, and inspect Cloud Files from a terminal. Every command is copyable."
-              to="/cli"
-              label="Command reference"
-              kind="dev"
-            />
-            <AppCard
-              icon={<Code2 size={22} />}
-              title="Keres SDK"
-              body="Drive local profiles from JavaScript or Python, and manage Keres Cloud from the same typed client surface."
-              to="/sdk"
-              label="JavaScript · Python"
+              icon={<Bot size={22} />}
+              title="Keres MCP"
+              body="MCP for Claude, Cursor, n8n, and any agent client. Safe tools, explicit permissions, and the same profile runtime."
+              to="/mcp"
+              label="MCP setup"
               kind="dev"
             />
             <AppCard
               icon={<Globe2 size={22} />}
-              title="Keres Playwright"
-              body="Use a stock Playwright client or the Keres SDK against the same governed runtime. Profiles stay explicit."
-              to="/playwright"
-              label="Protocol + compatibility"
-              kind="dev"
-            />
-            <AppCard
-              icon={<Bot size={22} />}
-              title="Keres Agent Bridge"
-              body="MCP for Claude, n8n, Cursor, and any agent. Safe tools, explicit permissions, and the same automation API."
+              title="Keres Webhooks"
+              body="Send run results, watch matches, and alerts to n8n, Make, Zapier, or your own endpoint."
               to="/mcp"
-              label="MCP setup"
+              label="Webhook guide"
               kind="dev"
             />
           </div>

@@ -15,10 +15,7 @@ import type {
 
 export const WATCH_EVENT_CHANNEL = "watch://event";
 
-export function configureWatch(
-  taskId: string,
-  watches: WatchTrigger[],
-): Promise<TaskDefinition> {
+export function configureWatch(taskId: string, watches: WatchTrigger[]): Promise<TaskDefinition> {
   return invoke("watch_configure", { taskId, request: { watches } });
 }
 

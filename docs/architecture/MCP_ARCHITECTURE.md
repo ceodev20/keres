@@ -308,6 +308,21 @@ The MCP server must:
   preset via `SessionManager::create_session_with_permissions`.
 - The stable tool/error contract lives in `api/MCP_API.md`.
 
+## 19. Workflow Authoring Surface (ADR-100)
+
+- `src-tauri/src/workflows/authoring_service/` — shared `WorkflowAuthoring` (drafts, step proof,
+  capture controller, workflow publisher, jobs, tasks/watches/files, promotion) behind
+  `ToolBackend::authoring_call` and Tauri authoring IPC.
+- `src-tauri/src/workflows/authority.rs` — `WorkflowAuthority` capability envelope enforced at
+  authoring and in `PlaybackRunOptions` before each step.
+- `src-tauri/src/mcp/authoring_tools.rs` — MCP tool adapters; gated by `mcp.workflow_authoring`
+  (Settings toggle) and filtered in `tools/list`; existing tools remain available.
+- Backend drafts emit `workflow-authoring://event`; AppShell hydrates the recorder draft store and
+  opens Task Studio capture mode bound to MCP capture sessions; the existing in-page pill is reused
+  with DOM capture suppressed for agent-driven capture.
+- Capture operations feed `AutomationManager::capture_mcp_op` → `WorkflowAuthoring::record_capture_op`;
+  tab lifecycle comes from the session event bus.
+
 ```
 
 ```

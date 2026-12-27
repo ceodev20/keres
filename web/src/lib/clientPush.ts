@@ -33,7 +33,10 @@ export async function enableClientPush(): Promise<"on" | "denied" | "unsupported
   const registration = await navigator.serviceWorker.register(SW_PATH, { scope: SW_SCOPE });
   const existing = await registration.pushManager.getSubscription();
   if (existing) {
-    const json = existing.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+    const json = existing.toJSON() as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+    };
     if (json.endpoint && json.keys?.p256dh && json.keys.auth) {
       await clientApi.subscribePush({
         endpoint: json.endpoint,
@@ -46,7 +49,10 @@ export async function enableClientPush(): Promise<"on" | "denied" | "unsupported
     userVisibleOnly: true,
     applicationServerKey: keyBytes(key.publicKey),
   });
-  const json = subscription.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
+  const json = subscription.toJSON() as {
+    endpoint?: string;
+    keys?: { p256dh?: string; auth?: string };
+  };
   if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return "failed";
   await clientApi.subscribePush({
     endpoint: json.endpoint,

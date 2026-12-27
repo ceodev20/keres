@@ -42,12 +42,7 @@ export function ConfirmDialog({
           <Button variant="secondary" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant={tone}
-            size="sm"
-            disabled={busy || !verified}
-            onClick={onConfirm}
-          >
+          <Button variant={tone} size="sm" disabled={busy || !verified} onClick={onConfirm}>
             {busy ? "Working..." : confirmLabel}
           </Button>
         </>
@@ -66,9 +61,7 @@ export function ConfirmDialog({
         </div>
         {verificationText ? (
           <label className="block space-y-1.5 text-xs text-muted">
-            <span>
-              {verificationLabel ?? `Type ${verificationText} to confirm`}
-            </span>
+            <span>{verificationLabel ?? `Type ${verificationText} to confirm`}</span>
             <input
               type="text"
               value={entered}

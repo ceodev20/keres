@@ -78,7 +78,11 @@ function authStatus(signedIn: boolean, plan: "free" | "plus" | "pro"): AuthStatu
 beforeEach(() => {
   resetAuthStore();
   useWorkspaceStore.setState({ orgs: [ORG], selectedWorkspaceId: "ws_1", loading: false });
-  mock.getBillingCatalog.mockResolvedValue({ provider: "freemius", configured: true, products: [] });
+  mock.getBillingCatalog.mockResolvedValue({
+    provider: "freemius",
+    configured: true,
+    products: [],
+  });
   mock.getBillingSummary.mockResolvedValue({
     plan: { sku: "plan_free", status: "inactive", periodEndMs: 0, workspaceLimit: 1 },
     credits: { balance: 0, reserved: 0 },
@@ -135,7 +139,12 @@ describe("BillingSection plan state", () => {
   it("shows the Plus plan from the organization billing summary", async () => {
     useAuthStore.setState({ status: authStatus(true, "plus") });
     mock.getBillingSummary.mockResolvedValue({
-      plan: { sku: "plan_plus", status: "active", periodEndMs: Date.now() + 86400000, workspaceLimit: 5 },
+      plan: {
+        sku: "plan_plus",
+        status: "active",
+        periodEndMs: Date.now() + 86400000,
+        workspaceLimit: 5,
+      },
       credits: { balance: 42000, reserved: 0 },
     });
     render(<BillingSection />);

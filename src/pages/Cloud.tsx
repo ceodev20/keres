@@ -3,7 +3,7 @@ import { Cloud, Loader2, LogIn, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { PLAN_CREDITS } from "../lib/cloudPacks";
-import { profileBrowserLabel } from "../lib/engines";
+import { cloudUsesManagedChromium, profileBrowserLabel } from "../lib/engines";
 import { CloudRemoteLoginModal } from "../components/CloudRemoteLogin";
 import { EmptyState } from "../components/EmptyState";
 import { PricingTable } from "../components/billing/PricingTable";
@@ -51,6 +51,7 @@ import {
   deleteCloudCopy,
   removeCloudSchedule,
   cloudCheckout,
+  confirmCloudBrowserFallback,
 } from "../services/cloud";
 import {
   getCloudProfileSyncStatus,
@@ -414,7 +415,10 @@ export function CloudPage() {
     setPendingAction("disable");
     setError(null);
     try {
-      await disableCloud(machine.machineId, cloudSettings?.workspaceId || selectedWorkspaceId || undefined);
+      await disableCloud(
+        machine.machineId,
+        cloudSettings?.workspaceId || selectedWorkspaceId || undefined,
+      );
       setConfirmDisable(false);
       if (machine.provider === "byo") {
         setWizardStage("choosePurpose");
@@ -439,7 +443,10 @@ export function CloudPage() {
     setPendingAction("remove");
     setError(null);
     try {
-      await removeCloud(machine.machineId, cloudSettings?.workspaceId || selectedWorkspaceId || undefined);
+      await removeCloud(
+        machine.machineId,
+        cloudSettings?.workspaceId || selectedWorkspaceId || undefined,
+      );
       setConfirmRemove(false);
       setWizardStage("choosePurpose");
       setPurpose("on_demand");
@@ -469,11 +476,9 @@ export function CloudPage() {
     } finally {
       if (!background) setPendingAction(null);
     }
-  };
+  }
 
-  const updateSettings = async (
-    input: Parameters<typeof updateCloudSettings>[0],
-  ) => {
+  const updateSettings = async (input: Parameters<typeof updateCloudSettings>[0]) => {
     setError(null);
     try {
       const next = await updateCloudSettings(input);
@@ -557,6 +562,7 @@ export function CloudPage() {
     setPendingAction("open");
     setError(null);
     try {
+      confirmCloudBrowserFallback(profileId);
       const plan = await prepareCloudProfileLaunch(profileId).catch(() => null);
       if (!plan) {
         setError("Could not check this profile's Cloud state. Try opening it again.");
@@ -575,7 +581,11 @@ export function CloudPage() {
         }
       } else if (plan.state === "pulled") {
         await Promise.all([loadProfiles(), refresh()]);
-      } else if (plan.state === "conflict" || plan.state === "localNewer" || plan.state === "pending") {
+      } else if (
+        plan.state === "conflict" ||
+        plan.state === "localNewer" ||
+        plan.state === "pending"
+      ) {
         // Never let opening Cloud overwrite a newer PWA-saved session with
         // local desktop state. Open the latest Cloud bundle; local changes
         // stay local until an explicit publish/close sync.
@@ -595,7 +605,9 @@ export function CloudPage() {
           break;
         } catch (cause) {
           if ((cause as { code?: string } | null)?.code !== "CLOUD_SAVE_IN_PROGRESS") throw cause;
-          setNotice("Finishing the previous Cloud browser save. Opening as soon as it completes...");
+          setNotice(
+            "Finishing the previous Cloud browser save. Opening as soon as it completes...",
+          );
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
         }
       }
@@ -637,10 +649,7 @@ export function CloudPage() {
         // reported, look for a newer profile bundle directly.
         if (!status?.stateStatus || status.stateStatus === "none") {
           const sync = await getCloudProfileSyncStatus(profileId).catch(() => null);
-          if (
-            sync &&
-            (sync.state === "cloudNewer" || sync.state === "conflict")
-          ) {
+          if (sync && (sync.state === "cloudNewer" || sync.state === "conflict")) {
             confirmed = true;
             break;
           }
@@ -751,7 +760,10 @@ export function CloudPage() {
     try {
       await runCloudTaskNow(schedule.taskId, schedule.profileGroupId);
       setNotice(`"${schedule.taskName || schedule.taskId}" queued to run now.`);
-      toast("success", `"${schedule.taskName || schedule.taskId}" started in Cloud. Follow it in Runs.`);
+      toast(
+        "success",
+        `"${schedule.taskName || schedule.taskId}" started in Cloud. Follow it in Runs.`,
+      );
       await refresh();
     } catch (cause) {
       const message = toKeresError(cause).message;
@@ -861,7 +873,8 @@ export function CloudPage() {
   // Schedule copies live only in Cloud schedules (ADR-071): the task catalog
   // intentionally excludes tasks that carry a schedule.
   const cloudTasks = tasks.filter((task) => task.executionTarget === "cloud" && !task.schedule);
-  const planLabel = authStatus?.plan === "pro" ? "Pro" : authStatus?.plan === "plus" ? "Plus" : null;
+  const planLabel =
+    authStatus?.plan === "pro" ? "Pro" : authStatus?.plan === "plus" ? "Plus" : null;
 
   const content = (() => {
     if (stage === "loading") {
@@ -1077,6 +1090,17 @@ export function CloudPage() {
                 </option>
               ))}
             </select>
+            {(() => {
+              const selected = profiles.find(
+                (profile) => profile.id === (browserProfileId || machine.profileGroupId),
+              );
+              return selected && cloudUsesManagedChromium(selected) ? (
+                <p className="rounded-lg border border-warning/40 bg-warning/5 px-3 py-2 text-xs text-warning-strong">
+                  {profileBrowserLabel(selected)} is desktop-only. Cloud will use Keres Chromium for
+                  this profile; your local browser choice stays unchanged.
+                </p>
+              ) : null;
+            })()}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => setProfilePickerOpen(false)}>
                 Cancel
@@ -1160,9 +1184,7 @@ export function CloudPage() {
         busy={pendingAction === "disable"}
         verificationText={machine?.provider === "byo" ? "REMOVE" : undefined}
         verificationLabel={
-          machine?.provider === "byo"
-            ? "Type REMOVE to confirm removing this server."
-            : undefined
+          machine?.provider === "byo" ? "Type REMOVE to confirm removing this server." : undefined
         }
       />
 
@@ -1185,8 +1207,8 @@ export function CloudPage() {
       >
         <div className="space-y-4 text-sm">
           <p className="text-muted">
-            The cloud browser saved changes, but this computer's profile has newer local
-            changes. Choose which version to keep.
+            The cloud browser saved changes, but this computer's profile has newer local changes.
+            Choose which version to keep.
           </p>
           <p className="rounded-lg bg-surface2 px-3 py-2 text-xs text-muted">
             Cloud copy: {new Date(cloudConflict?.result.createdAtMs ?? 0).toLocaleString()}

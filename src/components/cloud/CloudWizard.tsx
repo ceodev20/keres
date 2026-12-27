@@ -1,31 +1,18 @@
 import { useState } from "react";
-import {
-  ArrowLeft,
-  Check,
-  Clock,
-  CloudCog,
-  Loader2,
-  Server,
-  Smartphone,
-  Zap,
-} from "lucide-react";
+import { ArrowLeft, Check, Clock, CloudCog, Loader2, Server, Smartphone, Zap } from "lucide-react";
 
-import { CLOUD_PACKS, PLAN_CLOUD_FILES_GB, formatCredits, hoursForCredits } from "../../lib/cloudPacks";
-import type {
-  CloudConnectionMode,
-  CloudEnrollResult,
-  CloudLocation,
-  CloudPack,
-} from "../../types";
+import {
+  CLOUD_PACKS,
+  PLAN_CLOUD_FILES_GB,
+  formatCredits,
+  hoursForCredits,
+} from "../../lib/cloudPacks";
+import type { CloudConnectionMode, CloudEnrollResult, CloudLocation, CloudPack } from "../../types";
 import { Badge, Button, Card, CardBody, CardHeader } from "../ui";
 
 export type CloudPurpose = "on_demand" | "always_on";
 export type CloudWizardStage =
-  | "choosePurpose"
-  | "chooseRunner"
-  | "configure"
-  | "review"
-  | "byoConnect";
+  "choosePurpose" | "chooseRunner" | "configure" | "review" | "byoConnect";
 
 export interface CloudWizardProps {
   stage: CloudWizardStage;
@@ -189,9 +176,7 @@ export function CloudWizard({
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-muted">Where should the runner live?</p>
-              <Badge tone="neutral">
-                {purpose === "always_on" ? "Always-On" : "On-demand"}
-              </Badge>
+              <Badge tone="neutral">{purpose === "always_on" ? "Always-On" : "On-demand"}</Badge>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <button
@@ -209,8 +194,7 @@ export function CloudWizard({
                   <span className="text-sm font-semibold text-text">Keres-managed</span>
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  Nothing to install. Keres creates and manages a private runner for this
-                  workspace.
+                  Nothing to install. Keres creates and manages a private runner for this workspace.
                 </p>
                 <ul className="mt-3 space-y-1.5 text-xs text-muted">
                   <li className="flex items-center gap-1.5">
@@ -250,12 +234,12 @@ export function CloudWizard({
                 </p>
                 <ul className="mt-3 space-y-1.5 text-xs text-muted">
                   <li className="flex items-center gap-1.5">
-                    <Check size={12} className="text-success" aria-hidden="true" /> Free on Plus
-                    and Pro - you only pay your VPS provider
+                    <Check size={12} className="text-success" aria-hidden="true" /> Free on Plus and
+                    Pro - you only pay your VPS provider
                   </li>
                   <li className="flex items-center gap-1.5">
-                    <Check size={12} className="text-success" aria-hidden="true" /> Docker
-                    installed automatically if needed
+                    <Check size={12} className="text-success" aria-hidden="true" /> Docker installed
+                    automatically if needed
                   </li>
                 </ul>
                 <span className="mt-4 inline-block text-xs font-semibold text-brand-500">
@@ -361,7 +345,9 @@ export function CloudWizard({
                           ~{formatCredits(pack.creditsPerHour)} credits/hour
                         </span>
                         <span className="mt-0.5 block text-muted">
-                          {packHours ? `~${packHours} h on ${formatCredits(planCredits)} credits` : "Uses your plan credits"}
+                          {packHours
+                            ? `~${packHours} h on ${formatCredits(planCredits)} credits`
+                            : "Uses your plan credits"}
                         </span>
                       </button>
                     );
@@ -390,11 +376,7 @@ export function CloudWizard({
               >
                 <ArrowLeft size={13} aria-hidden="true" /> Back
               </Button>
-              <Button
-                size="sm"
-                onClick={() => onStage("review")}
-                data-testid="cloud-review"
-              >
+              <Button size="sm" onClick={() => onStage("review")} data-testid="cloud-review">
                 Continue
               </Button>
             </div>
@@ -545,8 +527,8 @@ export function CloudWizard({
               <>
                 <div className="rounded-xl border border-line bg-surface2/40 px-3 py-2 text-xs text-muted">
                   <p className="flex items-center gap-1.5 font-medium text-text">
-                    <Smartphone size={13} aria-hidden="true" /> Workspace profiles will sync to
-                    this runner
+                    <Smartphone size={13} aria-hidden="true" /> Workspace profiles will sync to this
+                    runner
                   </p>
                   <p className="mt-1">
                     Your own server is free on Plus and Pro. You only pay your VPS provider.

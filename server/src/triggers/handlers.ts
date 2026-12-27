@@ -51,18 +51,13 @@ export async function handleTriggerRequest(
   if (!path.startsWith("/v1/triggers") && !path.startsWith("/v1/hooks/")) {
     return null;
   }
-  const service = new TriggerService(
-    ctx.storeFor(env),
-    ctx.cloudFor(env),
-    env,
-    ctx.now,
-  );
+  const service = new TriggerService(ctx.storeFor(env), ctx.cloudFor(env), env, ctx.now);
   try {
     const hook = /^\/v1\/hooks\/([^/]+)\/?$/.exec(path);
     if (hook && req.method === "POST") {
-      if (!ctx.cloudFor(env)) {
-        return fail("CLOUD_NOT_CONFIGURED", "Cloud execution is not configured.", 503);
-      }
+      // Draft webhook setup only captures a sample, so it must work before
+      // Cloud is configured. TriggerService fails active runs honestly when
+      // no Cloud service is available, after recording the event/sample.
       const result = await service.ingestCustom(
         decodeURIComponent(hook[1]),
         await readRaw(req),

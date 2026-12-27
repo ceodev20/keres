@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Keres for Developers: A Safe Local Browser for AI Agents</title>
+    <meta
+      name="description"
+      content="Give your AI agent its own isolated browser profile on your machine. Record steps once, replay them without a model, and approve risky actions. Works over MCP."
+    />
+    <link rel="canonical" href="https://keresruntime.com/for-developers" />
+    <meta name="theme-color" content="#f6f6fb" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Keres" />
+    <meta property="og:url" content="https://keresruntime.com/for-developers" />
+    <meta property="og:title" content="Give your AI agent a safe browser" />
+    <meta
+      property="og:description"
+      content="Give your AI agent its own isolated browser profile on your machine. Record steps once, replay them without a model, and approve risky actions. Works over MCP."
+    />
+    <meta property="og:image" content="https://keresruntime.com/og-developers.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@keresruntime" />
+    <meta name="twitter:title" content="Give your AI agent a safe browser" />
+    <meta
+      name="twitter:description"
+      content="Give your AI agent its own isolated browser profile on your machine. Record steps once, replay them without a model, and approve risky actions. Works over MCP."
+    />
+    <meta name="twitter:image" content="https://keresruntime.com/og-developers.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Keres",
+        "url": "https://keresruntime.com/for-developers",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Windows, macOS, Linux",
+        "description": "Give your AI agent its own isolated browser profile on your machine. Record steps once, replay them without a model, and approve risky actions. Works over MCP.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "description": "Free plan"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <nav class="nav" aria-label="Main">
+      <div class="wrap nav-inner">
+        <a class="brand" href="/" aria-label="Keres home">
+          <img src="/icon.svg" alt="" width="31" height="31" />Keres
+        </a>
+        <div class="nav-links" id="navLinks">
+          <a href="#how">How it works</a>
+          <a href="#features">Features</a>
+          <a href="#webhooks">Webhooks</a>
+          <a href="https://docs.keresruntime.com">Docs</a>
+          <a href="/">For businesses</a>
+        </div>
+        <div class="nav-cta">
+          <a
+            class="btn btn-primary sm"
+            href="https://github.com/tunagy/keres-releases/releases/latest"
+            >Download free</a
+          >
+          <button
+            class="mobile-menu-btn"
+            id="menuBtn"
+            type="button"
+            aria-label="Open menu"
+            aria-expanded="false"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path d="M3 5h14M3 10h14M3 15h14" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <main id="top">
+      <header class="dev-hero">
+        <div class="wrap dev-hero-grid">
+          <div>
+            <span class="tagpill">For developers and AI builders</span>
+            <h1>Give your AI agent a <span class="grad">safe browser.</span></h1>
+            <p class="sub">
+              Keres runs your agent in its own isolated profile on your machine, replays recorded
+              steps without calling a model, and pauses for your approval before anything
+              irreversible.
+            </p>
+            <div class="cta" style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px">
+              <a
+                class="btn btn-primary"
+                href="https://github.com/tunagy/keres-releases/releases/latest"
+                >Download Keres free</a
+              >
+              <a class="btn btn-secondary" href="https://docs.keresruntime.com#mcp">MCP setup</a>
+            </div>
+            <p class="fine" style="margin-top: 16px; color: var(--faint); font-size: 0.86rem">
+              Works with Claude, GPT, Gemini, Groq and local models through MCP. Free to start.
+            </p>
+          </div>
+          <div
+            class="term"
+            role="img"
+            aria-label="Example of an AI agent driving a Keres profile through MCP tool calls, with a human approval prompt"
+          >
+            <div class="tbar">
+              <span><b>Keres MCP</b> profile: Client Acme</span><span>connected</span>
+            </div>
+            <pre
+              tabindex="0"
+              aria-label="Example MCP tool calls"
+            ><span class="c">// Your agent, through Keres MCP</span>
+<span class="f">browser_open</span>({ profile: <span class="s">"Client Acme"</span> })
+<span class="f">browser_snapshot</span>()  <span class="c">// structured page, no screenshots needed</span>
+<span class="f">browser_type</span>({ target: <span class="s">"PO number"</span>, value: <span class="s">"PO-2481"</span> })
+<span class="f">browser_screenshot</span>()  <span class="c">// proof, stored with the run</span></pre>
+            <div class="ask">
+              <div>
+                <b>Waiting for your approval</b><small>Submit purchase order PO-2481</small>
+              </div>
+              <i aria-hidden="true">Approve</i>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <section id="problems">
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">The problem</span>
+            <h2>Three problems with letting an agent browse.</h2>
+            <p>
+              Agents are useful on the web. The setups people use today make them risky, slow or
+              expensive.
+            </p>
+          </div>
+          <div class="dev-problems">
+            <div class="card rv">
+              <h3>Your agent should not borrow your real browser.</h3>
+              <p>
+                Pointing an agent at your everyday browser puts your bank and your main email within
+                its reach. A Keres profile has its own cookies, logins and storage, so the agent
+                touches only what you gave it.
+              </p>
+            </div>
+            <div class="card rv">
+              <h3>Stop paying a model to click the same buttons.</h3>
+              <p>
+                Record the login and navigation once. Keres replays those steps exactly, and your
+                agent steps in only where a page needs judgment. Every run shows its cost.
+              </p>
+            </div>
+            <div class="card rv">
+              <h3>Keep credentials off other people's servers.</h3>
+              <p>
+                Keres is local-first. Credentials sit in your operating system's vault, backups go
+                to storage you choose, and Ollama or LM Studio can keep the model on your machine
+                too.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="alt" id="how">
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">How it works</span>
+            <h2>How an agent drives Keres.</h2>
+          </div>
+          <div class="steps">
+            <article class="rv">
+              <h3>Connect your MCP client</h3>
+              <p>
+                Add Keres as a local MCP server in Claude, a GPT-based tool or any client that
+                speaks the protocol.
+              </p>
+            </article>
+            <article class="rv">
+              <h3>Choose a profile</h3>
+              <p>
+                Decide which isolated profile the agent may use and which access preset applies. It
+                sees nothing else.
+              </p>
+            </article>
+            <article class="rv">
+              <h3>Let it work, within limits</h3>
+              <p>
+                The agent reads a structured snapshot of the page, navigates and fills fields.
+                Sensitive steps pause for your approval.
+              </p>
+            </article>
+            <article class="rv">
+              <h3>Check the record</h3>
+              <p>
+                Every run keeps screenshots, results and costs, so you can audit anything later.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">Under the hood</span>
+            <h2>What is under the hood.</h2>
+          </div>
+          <div class="bento">
+            <div class="t4 rv">
+              <div class="card">
+                <span class="lab">Profiles</span>
+                <h3>Isolation enforced by the runtime</h3>
+                <p>
+                  Separate storage, cookies and sessions per profile, enforced by Keres and not by
+                  good habits. One client's login cannot bleed into another's.
+                </p>
+              </div>
+            </div>
+            <div class="t2 rv">
+              <div class="card">
+                <span class="lab">Automation</span>
+                <h3>Record, then replay exactly</h3>
+                <p>Same clicks, same pages, and no model improvising where you need precision.</p>
+              </div>
+            </div>
+            <div class="t2 rv">
+              <div class="card">
+                <span class="lab">Reliability</span>
+                <h3>Schedules that survive restarts</h3>
+                <p>
+                  Retries, missed-run policies and overlap handling. Keres picks up after sleep or a
+                  reboot and tells you if a run was missed.
+                </p>
+              </div>
+            </div>
+            <div class="t2 rv">
+              <div class="card">
+                <span class="lab">Engines</span>
+                <h3>Two engines, one interface</h3>
+                <p>
+                  Chromium and Gecko behind one stable interface. Pick per profile and your tasks
+                  work the same.
+                </p>
+              </div>
+            </div>
+            <div class="t2 rv">
+              <div class="card">
+                <span class="lab">Models</span>
+                <h3>Bring your own AI</h3>
+                <p>
+                  OpenAI, Claude, Gemini, Groq, or a local model on your own machine. Connection
+                  status is shown honestly.
+                </p>
+              </div>
+            </div>
+            <div class="t6 rv">
+              <div class="card">
+                <span class="lab">Privacy</span>
+                <h3>A hardened runtime for Private profiles</h3>
+                <p>
+                  Private profiles use a hardened Firefox-based runtime that presents screen, fonts,
+                  canvas and timezone coherently out of the box. Pair it with the Private
+                  environment in one click.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="alt">
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">One app</span>
+            <h2>One local app where you used to stitch three tools together.</h2>
+            <p>
+              Separate logins, scheduled replays and agent control usually come from different
+              products. Keres puts them in one place.
+            </p>
+          </div>
+          <div class="three">
+            <div class="card rv">
+              <h3>A profile browser</h3>
+              <p>Separate logins and sessions for every client or account.</p>
+            </div>
+            <div class="pl" aria-hidden="true">+</div>
+            <div class="card rv">
+              <h3>A macro recorder</h3>
+              <p>Record once, replay on a schedule.</p>
+            </div>
+            <div class="pl" aria-hidden="true">+</div>
+            <div class="card rv">
+              <h3>An MCP bridge</h3>
+              <p>Let an agent drive a browser safely.</p>
+            </div>
+            <div class="pl" aria-hidden="true">=</div>
+            <div class="card win rv">
+              <h3>Keres</h3>
+              <p>All three on your machine, with one history of every run.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">Where it runs</span>
+            <h2>Run it where you want.</h2>
+            <p>
+              Local by default. Move to the cloud or your own server when you need it to keep going
+              with your laptop closed.
+            </p>
+          </div>
+          <div class="where">
+            <div class="card rv">
+              <h3>On your computer</h3>
+              <p>Free to start. Your logins and files stay with you.</p>
+            </div>
+            <div class="card rv">
+              <h3>In the cloud</h3>
+              <p>
+                One click puts a task on an always-on machine you can open and manage from your
+                phone.
+              </p>
+            </div>
+            <div class="card rv">
+              <h3>On your own server</h3>
+              <p>
+                Run Keres Runner on your server from the desktop setup. You pay only your hosting
+                provider.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="alt" id="webhooks">
+        <div class="wrap webhook-grid">
+          <div class="rv">
+            <span class="kicker">Webhooks</span>
+            <h2>Send finished work to the tools you already use.</h2>
+            <p class="sub" style="margin: 14px 0 0; color: var(--muted); font-size: 1.02rem">
+              Use MCP when an AI agent should drive the browser. Use webhooks when a run or a watch
+              should notify another system, without adding a client library.
+            </p>
+            <ul class="webhook-list">
+              <li>Fire a JSON webhook when a run finishes, fails, or needs a login.</li>
+              <li>Send extracted values — orders, leads, prices, rows — to your endpoint.</li>
+              <li>Connect to n8n, Make, Zapier or your own HTTP service.</li>
+              <li>
+                Signed payloads and explicit destinations; nothing leaves unless you configure it.
+              </li>
+            </ul>
+          </div>
+          <div class="webhook-card rv">
+            <span class="lab">Example events</span>
+            <div class="webhook-event">
+              <b>Run completed</b><code>an invoice PDF was saved</code>
+            </div>
+            <div class="webhook-event">
+              <b>Needs a human</b><code>login code on Client Northfield</code>
+            </div>
+            <div class="webhook-event"><b>Price changed</b><code>12 products updated</code></div>
+            <div class="webhook-event">
+              <b>Run failed</b><code>step 4 · element not found</code>
+            </div>
+            <p style="margin-top: 14px; color: var(--muted); font-size: 0.85rem">
+              Configure destinations in the app or task editor. Webhook data is also available as
+              field tokens in recorded steps.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="tight">
+        <div class="wrap">
+          <div class="head rv">
+            <span class="kicker">Documentation</span>
+            <h2>Start with the MCP setup.</h2>
+            <p>Everything you need for agents and webhooks lives in one place.</p>
+          </div>
+          <div class="doc-grid">
+            <a class="doc-card rv" href="https://docs.keresruntime.com#mcp"
+              ><b>MCP setup</b
+              ><span
+                >Connect your client, choose a profile, and use the governed browser tools.</span
+              ></a
+            >
+            <a class="doc-card rv" href="https://docs.keresruntime.com#webhooks"
+              ><b>Webhooks</b
+              ><span>Send run results and alerts to your own endpoint or automation tool.</span></a
+            >
+            <a class="doc-card rv" href="https://docs.keresruntime.com"
+              ><b>User guide</b
+              ><span>Profiles, recordings, schedules, AI providers and backups.</span></a
+            >
+          </div>
+        </div>
+      </section>
+
+      <section class="alt tight" id="faq">
+        <div class="wrap">
+          <div class="head center rv">
+            <span class="kicker">Questions</span>
+            <h2>Questions, answered.</h2>
+          </div>
+          <div class="faq rv">
+            <details>
+              <summary>Which AI tools can use Keres?</summary>
+              <p>
+                Any client that supports MCP, including Claude and GPT-based tools, plus local
+                models through Ollama or LM Studio. You can also connect an AI provider key inside
+                Keres for tasks that need judgment.
+              </p>
+            </details>
+            <details>
+              <summary>Can an agent see my personal browser?</summary>
+              <p>
+                No. The agent only gets the profile you choose. Each profile has its own cookies,
+                logins and storage, so your everyday browser and accounts stay out of reach.
+              </p>
+            </details>
+            <details>
+              <summary>What stops an agent from doing something irreversible?</summary>
+              <p>
+                Sensitive steps pause for your approval, and every run saves screenshots, results
+                and costs so you can audit what happened.
+              </p>
+            </details>
+            <details>
+              <summary>What does a run cost?</summary>
+              <p>
+                Recorded steps replay without calling a model. When an agent does use one, Keres
+                records the token usage and spend with that run's history, so you see the bill as it
+                happens.
+              </p>
+            </details>
+            <details>
+              <summary>Does anything leave my computer?</summary>
+              <p>
+                By default, no. Profiles, history and credentials stay local, and credentials sit in
+                your operating system's vault. Cloud is optional, and you can run Keres Runner on
+                your own server instead.
+              </p>
+            </details>
+            <details>
+              <summary>How do webhooks fit in?</summary>
+              <p>
+                Webhooks are outbound notifications: when a run, watch, or task finishes, Keres can
+                send the result to an endpoint you configure. They are separate from MCP, which lets
+                an agent operate the browser live.
+              </p>
+            </details>
+            <details>
+              <summary>How can I contact you?</summary>
+              <p>
+                Email <a href="mailto:hello@keresruntime.com">hello@keresruntime.com</a>, or message
+                us on
+                <a
+                  href="https://www.linkedin.com/company/keresruntime"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >LinkedIn</a
+                >
+                or
+                <a href="https://x.com/keresruntime" target="_blank" rel="noopener noreferrer">X</a>
+                (@keresruntime).
+              </p>
+            </details>
+            <details>
+              <summary>Is it free?</summary>
+              <p>
+                You can start free and run locally with your own AI key. See the current plans at
+                keresruntime.com.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <div class="final rv">
+        <h2>Give your agent safe hands.</h2>
+        <p>Download Keres, connect your AI, and let it work in a profile you control.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/tunagy/keres-releases/releases/latest"
+            >Download Keres free</a
+          >
+          <a class="btn btn-secondary" href="https://docs.keresruntime.com#mcp">MCP setup</a>
+        </div>
+        <p class="fsmall">
+          Questions? Email <a href="mailto:hello@keresruntime.com">hello@keresruntime.com</a> or
+          find us on
+          <a
+            href="https://www.linkedin.com/company/keresruntime"
+            target="_blank"
+            rel="noopener noreferrer"
+            >LinkedIn</a
+          >
+          and <a href="https://x.com/keresruntime" target="_blank" rel="noopener noreferrer">X</a>.
+        </p>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <div class="fgrid">
+          <div>
+            <a class="brand" href="#top" aria-label="Keres for developers"
+              ><img src="/icon.svg" alt="" width="29" height="29" />Keres</a
+            >
+            <p class="ftag">One browser for every you.</p>
+          </div>
+          <nav class="fnav" aria-label="Footer">
+            <a href="#how">How it works</a>
+            <a href="#features">Features</a>
+            <a href="#webhooks">Webhooks</a>
+            <a href="https://docs.keresruntime.com">Docs</a>
+            <a href="/">For businesses</a>
+            <a href="https://github.com/tunagy/keres-releases/releases/latest">Download</a>
+            <a href="mailto:hello@keresruntime.com">hello@keresruntime.com</a>
+            <a
+              href="https://www.linkedin.com/company/keresruntime"
+              target="_blank"
+              rel="noopener noreferrer"
+              >LinkedIn</a
+            >
+            <a href="https://x.com/keresruntime" target="_blank" rel="noopener noreferrer">X</a>
+          </nav>
+        </div>
+        <div class="fcopy">
+          <span>© 2026 Keres. All rights reserved.</span><span>Local-first browser work.</span>
+        </div>
+      </div>
+    </footer>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

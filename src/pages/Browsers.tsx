@@ -12,15 +12,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  SectionHeader,
-  toast,
-} from "../components/ui";
+import { Badge, Button, Card, CardBody, CardHeader, SectionHeader, toast } from "../components/ui";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { BROWSER_CHOICES, RUNTIME_ENGINE_LABELS } from "../lib/engines";
 import { useEngineStore } from "../stores/engineStore";
@@ -80,12 +72,16 @@ function InstallProgressPanel({
   const elapsed = started.current ? Math.max(0, (now - started.current.at) / 1000) : 0;
   const moved = started.current ? Math.max(0, progress.downloadedBytes - started.current.bytes) : 0;
   const speed = elapsed > 1 ? moved / elapsed : 0;
-  const eta = speed > 0 && total > progress.downloadedBytes ? (total - progress.downloadedBytes) / speed : 0;
+  const eta =
+    speed > 0 && total > progress.downloadedBytes ? (total - progress.downloadedBytes) / speed : 0;
   const slow = !paused && !error && elapsed >= 8 && speed > 0 && speed < 200 * 1024;
   const canPause = progress.stage === "downloading" && !pausing && !error && !paused;
 
   return (
-    <div className="space-y-2 rounded-xl border border-line bg-surface2/60 p-3" data-testid={`browser-progress-${progress.engine}`}>
+    <div
+      className="space-y-2 rounded-xl border border-line bg-surface2/60 p-3"
+      data-testid={`browser-progress-${progress.engine}`}
+    >
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 font-medium text-text">
           {paused ? <Pause size={12} /> : <Loader2 size={12} className="animate-spin" />}
@@ -93,7 +89,11 @@ function InstallProgressPanel({
         </span>
         {percent != null ? <span className="text-muted">{Math.round(percent)}%</span> : null}
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface" role="progressbar" aria-valuenow={percent ?? undefined}>
+      <div
+        className="h-1.5 w-full overflow-hidden rounded-full bg-surface"
+        role="progressbar"
+        aria-valuenow={percent ?? undefined}
+      >
         <div
           className={`h-full rounded-full transition-[width] duration-300 ${paused ? "bg-warning" : "bg-brand-gradient"}`}
           style={{ width: percent == null ? "35%" : `${Math.max(2, percent)}%` }}
@@ -107,7 +107,9 @@ function InstallProgressPanel({
           {eta > 0 && !paused ? ` ? ${formatDuration(eta)}` : ""}
         </span>
         {progress.resumedFromBytes > 0 ? (
-          <span className="text-brand-600 dark:text-brand-300">Resumed from {formatBytes(progress.resumedFromBytes)}</span>
+          <span className="text-brand-600 dark:text-brand-300">
+            Resumed from {formatBytes(progress.resumedFromBytes)}
+          </span>
         ) : null}
       </div>
       {error ? (
@@ -129,7 +131,13 @@ function InstallProgressPanel({
       ) : null}
       <div className="flex flex-wrap gap-2">
         {canPause ? (
-          <Button size="sm" variant="secondary" disabled={pausing} onClick={onPause} data-testid={`browser-pause-${progress.engine}`}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={pausing}
+            onClick={onPause}
+            data-testid={`browser-pause-${progress.engine}`}
+          >
             <Pause size={12} /> {pausing ? "Pausing?" : "Pause"}
           </Button>
         ) : null}
@@ -184,15 +192,20 @@ export function Browsers() {
   async function startInstall(engine: Engine, updating: boolean) {
     const result = await install(engine);
     if (result) {
-      toast("success", updating ? `Updated ${RUNTIME_ENGINE_LABELS[engine]}.` : `${RUNTIME_ENGINE_LABELS[engine]} is ready.`);
+      toast(
+        "success",
+        updating
+          ? `Updated ${RUNTIME_ENGINE_LABELS[engine]}.`
+          : `${RUNTIME_ENGINE_LABELS[engine]} is ready.`,
+      );
     }
   }
 
   return (
     <div className="space-y-5" data-testid="browsers-page">
       <SectionHeader
-        title="Browsers"
-        description="Keres runs real browsers. Install one here ? every profile can use any of them."
+        title="Browser engines"
+        description="Install and update the browser engines your profiles run in. Every profile can use any installed engine."
         actions={
           developerMode ? (
             <Link
@@ -285,20 +298,26 @@ export function Browsers() {
               </Button>
             );
           } else if (upToDate || (managed && partial)) {
-            action = partial && !upToDate ? (
-              <Button
-                size="sm"
-                disabled={installing !== null}
-                onClick={() => void startInstall(engine, true)}
-                data-testid={`browser-resume-${engine}`}
-              >
-                <Play size={13} aria-hidden="true" /> Resume update
-              </Button>
-            ) : (
-              <Button size="sm" variant="secondary" disabled data-testid={`browser-updated-${engine}`}>
-                <CheckCircle2 size={13} aria-hidden="true" /> Up to date
-              </Button>
-            );
+            action =
+              partial && !upToDate ? (
+                <Button
+                  size="sm"
+                  disabled={installing !== null}
+                  onClick={() => void startInstall(engine, true)}
+                  data-testid={`browser-resume-${engine}`}
+                >
+                  <Play size={13} aria-hidden="true" /> Resume update
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled
+                  data-testid={`browser-updated-${engine}`}
+                >
+                  <CheckCircle2 size={13} aria-hidden="true" /> Up to date
+                </Button>
+              );
           } else if (managed && updatesChecked[engine] && !update) {
             action = (
               <Button
@@ -308,12 +327,18 @@ export function Browsers() {
                 onClick={() => void checkUpdate(engine)}
                 data-testid={`browser-check-update-${engine}`}
               >
-                <RefreshCw size={13} aria-hidden="true" /> {isChecking ? "Checking?" : "Check again"}
+                <RefreshCw size={13} aria-hidden="true" />{" "}
+                {isChecking ? "Checking?" : "Check again"}
               </Button>
             );
           } else {
             action = (
-              <Button size="sm" variant="secondary" disabled data-testid={`browser-updated-${engine}`}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled
+                data-testid={`browser-updated-${engine}`}
+              >
                 <CheckCircle2 size={13} aria-hidden="true" /> Installed
               </Button>
             );
@@ -330,7 +355,8 @@ export function Browsers() {
                       <Badge tone="warning">Update available</Badge>
                     ) : available ? (
                       <Badge tone="success">
-                        <CheckCircle2 size={11} aria-hidden="true" /> {upToDate ? "Up to date" : "Installed"}
+                        <CheckCircle2 size={11} aria-hidden="true" />{" "}
+                        {upToDate ? "Up to date" : "Installed"}
                       </Badge>
                     ) : null}
                   </span>

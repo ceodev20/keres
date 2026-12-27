@@ -41,9 +41,7 @@ async function jsonOf<T>(res: Response): Promise<T> {
 describe("tenancy bootstrap", () => {
   it("provisions one personal org and workspace, idempotently", async () => {
     const h = harness();
-    const first = await h.call(
-      new Request("https://backend/v1/orgs", { headers: h.as("acct_1") }),
-    );
+    const first = await h.call(new Request("https://backend/v1/orgs", { headers: h.as("acct_1") }));
     expect(first.status).toBe(200);
     const body = await jsonOf<{
       organizations: Array<{
@@ -139,9 +137,10 @@ describe("tenant isolation and RBAC", () => {
         body: JSON.stringify({ name: "Agency" }),
       }),
     );
-    const body = await jsonOf<{ org: { orgId: string }; workspaces: Array<{ workspaceId: string }> }>(
-      created,
-    );
+    const body = await jsonOf<{
+      org: { orgId: string };
+      workspaces: Array<{ workspaceId: string }>;
+    }>(created);
     const clientA = await h.call(
       new Request(`https://backend/v1/orgs/${body.org.orgId}/workspaces`, {
         method: "POST",
@@ -171,10 +170,9 @@ describe("tenant isolation and RBAC", () => {
     );
     expect(org.status).toBe(403);
     const workspace = await h.call(
-      new Request(
-        `https://backend/v1/orgs/${seedIds.orgId}/workspaces/${seedIds.workspaceA}`,
-        { headers: h.as("outsider") },
-      ),
+      new Request(`https://backend/v1/orgs/${seedIds.orgId}/workspaces/${seedIds.workspaceA}`, {
+        headers: h.as("outsider"),
+      }),
     );
     expect(workspace.status).toBe(403);
   });
@@ -190,11 +188,14 @@ describe("tenant isolation and RBAC", () => {
       }),
     );
     await h.call(
-      new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceA}/members/operator_1`, {
-        method: "PUT",
-        headers: h.as("owner_1"),
-        body: JSON.stringify({ role: "operator" }),
-      }),
+      new Request(
+        `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceA}/members/operator_1`,
+        {
+          method: "PUT",
+          headers: h.as("owner_1"),
+          body: JSON.stringify({ role: "operator" }),
+        },
+      ),
     );
 
     const view = await h.call(
@@ -205,10 +206,9 @@ describe("tenant isolation and RBAC", () => {
     expect(body.workspaces.map((entry) => entry.workspaceId)).toEqual([ids.workspaceA]);
 
     const denied = await h.call(
-      new Request(
-        `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceB}`,
-        { headers: h.as("operator_1") },
-      ),
+      new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceB}`, {
+        headers: h.as("operator_1"),
+      }),
     );
     expect(denied.status).toBe(403);
   });

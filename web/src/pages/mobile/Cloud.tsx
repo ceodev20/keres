@@ -41,9 +41,7 @@ export function MobileCloud() {
     try {
       const [next, wallet] = await Promise.all([
         api.cloudStatus(current?.workspaceId),
-        current?.orgId
-          ? api.orgCredits(current.orgId).catch(() => null)
-          : Promise.resolve(null),
+        current?.orgId ? api.orgCredits(current.orgId).catch(() => null) : Promise.resolve(null),
       ]);
       setStatus(next);
       setCredits(wallet?.wallet.balanceCredits ?? null);
@@ -79,7 +77,9 @@ export function MobileCloud() {
       <>
         <div>
           <p className="kicker">Cloud</p>
-          <h1 className="mobile-title" style={{ marginTop: 5 }}>Cloud workspace</h1>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>
+            Cloud workspace
+          </h1>
           <p className="mobile-sub">Run tasks and open a browser on a Keres workspace runner.</p>
         </div>
         <section className="mobile-section">
@@ -89,7 +89,11 @@ export function MobileCloud() {
               Upgrade to open cloud browsers, sync Cloud Files and run scheduled tasks while this
               computer sleeps.
             </p>
-            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 4, justifySelf: "start" }}>
+            <Link
+              className="btn primary sm"
+              to="/mobile/settings"
+              style={{ marginTop: 4, justifySelf: "start" }}
+            >
               See plans
             </Link>
           </div>
@@ -158,8 +162,8 @@ export function MobileCloud() {
                     · {machine.keyMode === "escrow" ? "unattended ready" : "device key"}
                   </p>
                   <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
-                    ~{formatCredits(creditRateForSize(machine.size))} credits/hour · Cloud Files
-                    in R2
+                    ~{formatCredits(creditRateForSize(machine.size))} credits/hour · Cloud Files in
+                    R2
                   </p>
                   <div className="inline" style={{ marginTop: 14 }}>
                     <button
@@ -261,6 +265,3 @@ export function MobileCloud() {
     </>
   );
 }
-
-
-

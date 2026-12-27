@@ -83,8 +83,7 @@ export function NewTaskDialog({
   const recording: HumanRecording | undefined = recordings.find(
     (entry) => entry.recordingId === recordingId,
   );
-  const availableWatch =
-    watchDraft && watchDraftRecordingId === recordingId ? watchDraft : null;
+  const availableWatch = watchDraft && watchDraftRecordingId === recordingId ? watchDraft : null;
   const watchMatchesRecording = availableWatch !== null;
   useEffect(() => {
     if (!open) return;
@@ -258,12 +257,7 @@ export function NewTaskDialog({
                   />
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-text">Watch this page</p>
-                    <p
-                      className="truncate text-[11px] text-muted"
-                      
-                    >
-                      New items in the watched area
-                    </p>
+                    <p className="truncate text-[11px] text-muted">New items in the watched area</p>
                   </div>
                 </div>
                 {watchError ? <p className="mt-1 text-xs text-danger">{watchError}</p> : null}
@@ -299,4 +293,3 @@ export function NewTaskDialog({
     </Modal>
   );
 }
-

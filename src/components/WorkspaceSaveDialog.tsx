@@ -129,12 +129,20 @@ export function WorkspaceSaveDialog({
               if (event.key === "Enter") void createFolder();
             }}
           />
-          <Button variant="secondary" onClick={() => void createFolder()} disabled={!newFolder.trim()}>
+          <Button
+            variant="secondary"
+            onClick={() => void createFolder()}
+            disabled={!newFolder.trim()}
+          >
             <FolderPlus size={13} /> New folder
           </Button>
         </div>
 
-        <Field label="File name" htmlFor="workflow-export-name" hint="The .keres-workflow.json and guide extension are added automatically.">
+        <Field
+          label="File name"
+          htmlFor="workflow-export-name"
+          hint="The .keres-workflow.json and guide extension are added automatically."
+        >
           <Input
             id="workflow-export-name"
             value={name}
@@ -151,8 +159,14 @@ export function WorkspaceSaveDialog({
         {error ? <p className="text-xs text-danger">{error}</p> : null}
 
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => void save()} disabled={busy || !name.trim()} data-testid="workflow-export-save">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => void save()}
+            disabled={busy || !name.trim()}
+            data-testid="workflow-export-save"
+          >
             {busy ? "Exporting..." : "Export here"}
           </Button>
         </div>

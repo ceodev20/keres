@@ -167,9 +167,7 @@ export class MemoryClientAccessStore implements ClientAccessStore {
       .map(clone);
   }
   async listReceiptsForSeat(seatId: string): Promise<MessageReceipt[]> {
-    return [...this.receipts.values()]
-      .filter((receipt) => receipt.seatId === seatId)
-      .map(clone);
+    return [...this.receipts.values()].filter((receipt) => receipt.seatId === seatId).map(clone);
   }
 
   async saveClientPush(row: import("./model.js").ClientPushSubscription): Promise<void> {
@@ -330,7 +328,11 @@ export class SupabaseClientAccessStore implements ClientAccessStore {
     const res = await this.request(`/${table}`, { method: "POST", body: JSON.stringify(row) });
     if (!res.ok && res.status !== 409) throw new Error(`CLIENT_STORE_${res.status}`);
   }
-  private async upsert(table: string, row: Record<string, unknown>, conflict: string): Promise<void> {
+  private async upsert(
+    table: string,
+    row: Record<string, unknown>,
+    conflict: string,
+  ): Promise<void> {
     const res = await this.request(`/${table}?on_conflict=${conflict}`, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -546,11 +548,7 @@ export class SupabaseClientAccessStore implements ClientAccessStore {
     return rows.map(clientPushFromRow);
   }
 
-  async revokeClientPushByEndpoint(
-    seatId: string,
-    endpoint: string,
-    nowMs: number,
-  ): Promise<void> {
+  async revokeClientPushByEndpoint(seatId: string, endpoint: string, nowMs: number): Promise<void> {
     await this.patch(
       "keres_client_push_subscriptions",
       `seat_id=eq.${encodeURIComponent(seatId)}&endpoint=eq.${encodeURIComponent(endpoint)}`,
@@ -567,17 +565,13 @@ export class SupabaseClientAccessStore implements ClientAccessStore {
   }
 
   async markClientPushDead(id: string, nowMs: number): Promise<void> {
-    await this.patch(
-      "keres_client_push_subscriptions",
-      `id=eq.${encodeURIComponent(id)}`,
-      { revoked_at: iso(nowMs) },
-    );
+    await this.patch("keres_client_push_subscriptions", `id=eq.${encodeURIComponent(id)}`, {
+      revoked_at: iso(nowMs),
+    });
   }
 }
 
-function clientPushFromRow(
-  row: ClientPushRow,
-): import("./model.js").ClientPushSubscription {
+function clientPushFromRow(row: ClientPushRow): import("./model.js").ClientPushSubscription {
   return {
     id: row.id,
     seatId: row.seat_id,
@@ -646,7 +640,9 @@ function seatFromRow(row: SeatRow): ClientSeat {
     passkeyIterations: row.passkey_iterations,
     setupHashB64: row.setup_hash_b64,
     setupExpiresAtMs: ms(row.setup_expires_at),
-    status: (row.status === "active" || row.status === "revoked" ? row.status : "setup") as SeatStatus,
+    status: (row.status === "active" || row.status === "revoked"
+      ? row.status
+      : "setup") as SeatStatus,
     failedAttempts: row.failed_attempts,
     lockedUntilMs: ms(row.locked_until),
     createdAtMs: ms(row.created_at),

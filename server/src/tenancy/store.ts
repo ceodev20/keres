@@ -194,9 +194,7 @@ export class MemoryTenancyStore implements TenancyStore {
   }
 
   async deleteWorkspaceMember(workspaceId: string, accountId: string): Promise<void> {
-    this.workspaceMembers.delete(
-      MemoryTenancyStore.workspaceMemberKey(workspaceId, accountId),
-    );
+    this.workspaceMembers.delete(MemoryTenancyStore.workspaceMemberKey(workspaceId, accountId));
   }
 
   async appendAudit(entry: TenancyAuditEntry): Promise<void> {
@@ -365,11 +363,11 @@ export class SupabaseTenancyStore implements TenancyStore {
   }
 
   async updateOrg(org: Organization): Promise<void> {
-    await this.patch(
-      "keres_organizations",
-      `org_id=eq.${encodeURIComponent(org.orgId)}`,
-      { name: org.name, plan: org.plan, updated_at: iso(org.updatedAtMs) },
-    );
+    await this.patch("keres_organizations", `org_id=eq.${encodeURIComponent(org.orgId)}`, {
+      name: org.name,
+      plan: org.plan,
+      updated_at: iso(org.updatedAtMs),
+    });
   }
 
   async listOrgMembers(orgId: string): Promise<Membership[]> {
@@ -392,7 +390,12 @@ export class SupabaseTenancyStore implements TenancyStore {
 
   async createWorkspace(workspace: Workspace, member?: WorkspaceMember): Promise<void> {
     await this.insert("keres_workspaces", workspaceToRow(workspace));
-    if (member) await this.upsert("keres_workspace_members", workspaceMemberToRow(member), "workspace_id,account_id");
+    if (member)
+      await this.upsert(
+        "keres_workspace_members",
+        workspaceMemberToRow(member),
+        "workspace_id,account_id",
+      );
   }
 
   async getWorkspace(workspaceId: string): Promise<Workspace | null> {
@@ -441,7 +444,11 @@ export class SupabaseTenancyStore implements TenancyStore {
   }
 
   async upsertWorkspaceMember(member: WorkspaceMember): Promise<void> {
-    await this.upsert("keres_workspace_members", workspaceMemberToRow(member), "workspace_id,account_id");
+    await this.upsert(
+      "keres_workspace_members",
+      workspaceMemberToRow(member),
+      "workspace_id,account_id",
+    );
   }
 
   async deleteWorkspaceMember(workspaceId: string, accountId: string): Promise<void> {
@@ -502,8 +509,7 @@ function membershipFromRow(row: MembershipRow): Membership {
     orgId: row.org_id,
     accountId: row.account_id,
     role: role(row.role),
-    status:
-      row.status === "invited" || row.status === "suspended" ? row.status : "active",
+    status: row.status === "invited" || row.status === "suspended" ? row.status : "active",
     createdAtMs: Date.parse(row.created_at),
     updatedAtMs: Date.parse(row.updated_at),
   };
@@ -524,7 +530,9 @@ function workspaceFromRow(row: WorkspaceRow): Workspace {
     orgId: row.org_id,
     name: row.name,
     createdBy: row.created_by ?? "",
-    status: (row.status === "paused" || row.status === "archived" ? row.status : "active") as WorkspaceStatus,
+    status: (row.status === "paused" || row.status === "archived"
+      ? row.status
+      : "active") as WorkspaceStatus,
     settings: (row.settings ?? {}) as Workspace["settings"],
     createdAtMs: Date.parse(row.created_at),
     updatedAtMs: Date.parse(row.updated_at),
@@ -567,9 +575,7 @@ function auditFromRow(row: AuditRow): TenancyAuditEntry {
     workspaceId: row.workspace_id,
     actorId: row.actor_id,
     actorType:
-      row.actor_type === "client_seat" || row.actor_type === "system"
-        ? row.actor_type
-        : "account",
+      row.actor_type === "client_seat" || row.actor_type === "system" ? row.actor_type : "account",
     action: row.action,
     resourceType: row.resource_type,
     resourceId: row.resource_id,

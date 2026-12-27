@@ -165,5 +165,28 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  /** Cloudflare Email Sending binding for operator lead alerts. */
+  LEAD_EMAIL?: SendEmail;
+  /** Lead alert sender/recipient; seeded from the encrypted vault when present. */
+  LEAD_FROM?: string;
+  LEAD_NOTIFY_TO?: string;
+  /** Global outbound sender + Reply-To header (hello@keresruntime.com). */
+  EMAIL_FROM?: string;
+  AUTH_EMAIL_FROM?: string;
+  EMAIL_REPLY_TO?: string;
+  /** Standard Webhooks secret for the Supabase Send Email Hook (v1,whsec_...). */
+  SEND_EMAIL_HOOK_SECRET?: string;
+  /** Optional explicit Supabase Send Email Hook URL override. */
+  AUTH_HOOK_URI?: string;
+  /** Optional Brevo transactional API fallback when no send_email binding exists. */
+  BREVO_API_KEY?: string;
+  /** Supabase Management API token used to apply vault SMTP settings to Auth. */
+  SUPABASE_MANAGEMENT_TOKEN?: string;
+  /** Project ref override; otherwise derived from SUPABASE_URL. */
+  SUPABASE_PROJECT_REF?: string;
+  SMTP_HOST?: string;
+  SMTP_PORT?: string;
+  SMTP_USERNAME?: string;
+  SMTP_PASSWORD?: string;
+  SMTP_FROM?: string;
 }
-

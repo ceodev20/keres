@@ -88,14 +88,7 @@ export interface Wallet {
   version?: number;
 }
 
-export type LotSource =
-  | "plan"
-  | "pack"
-  | "trial"
-  | "admin"
-  | "refund"
-  | "legacy"
-  | "free_ai";
+export type LotSource = "plan" | "pack" | "trial" | "admin" | "refund" | "legacy" | "free_ai";
 
 export interface CreditLot {
   lotId: string;
@@ -291,7 +284,9 @@ function newId(prefix: string, nowMs: number): string {
   crypto.getRandomValues(bytes);
   return (
     `${prefix}_${nowMs.toString(36)}_` +
-    Array.from(bytes, (byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".charAt(byte % 62)).join("")
+    Array.from(bytes, (byte) =>
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".charAt(byte % 62),
+    ).join("")
   );
 }
 
@@ -526,11 +521,19 @@ export class SupabaseCreditStore implements CreditStore {
     const res = await this.request(path);
     if (!res.ok) {
       await res.text();
-      throw new CreditError("CREDIT_STORE_READ_FAILED", `Credit store read failed (${res.status}).`, 503);
+      throw new CreditError(
+        "CREDIT_STORE_READ_FAILED",
+        `Credit store read failed (${res.status}).`,
+        503,
+      );
     }
     return (await res.json()) as T[];
   }
-  private async upsert(table: string, row: Record<string, unknown>, conflict: string): Promise<void> {
+  private async upsert(
+    table: string,
+    row: Record<string, unknown>,
+    conflict: string,
+  ): Promise<void> {
     const res = await this.request(`/${table}?on_conflict=${conflict}`, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -734,7 +737,11 @@ export class SupabaseCreditStore implements CreditStore {
     });
     if (!res.ok) {
       await res.text();
-      throw new CreditError("CREDIT_STORE_WRITE_FAILED", `Free-AI grant failed (${res.status}).`, 503);
+      throw new CreditError(
+        "CREDIT_STORE_WRITE_FAILED",
+        `Free-AI grant failed (${res.status}).`,
+        503,
+      );
     }
     const result = (await res.json()) as { allowed?: boolean; reason?: string };
     const reason =
@@ -834,10 +841,7 @@ function ledgerFromRow(row: LedgerRow): LedgerEntry {
     workspaceId: row.workspace_id,
     runId: row.run_id,
     kind:
-      row.kind === "topup" ||
-      row.kind === "hold" ||
-      row.kind === "release" ||
-      row.kind === "debit"
+      row.kind === "topup" || row.kind === "hold" || row.kind === "release" || row.kind === "debit"
         ? row.kind
         : "adjust",
     credits: Number(row.credits) || 0,
@@ -1307,9 +1311,7 @@ export class CreditService {
     const spent = await this.workspaceSpent(orgId, workspaceId);
     const reserved = includeReserved ? await this.workspaceReserved(orgId, workspaceId) : 0;
     const exceeded =
-      requested > 0
-        ? spent + reserved + requested > budget
-        : spent + reserved >= budget;
+      requested > 0 ? spent + reserved + requested > budget : spent + reserved >= budget;
     if (exceeded) {
       throw new CreditError(
         "CLOUD_CREDITS_EXHAUSTED",
@@ -1454,7 +1456,11 @@ export class CreditService {
   }
 
   /** Settle a run's measured usage. Idempotent by run id. */
-  async settle(holdId: string, events: UsageEvent[], meta: Record<string, unknown> = {}): Promise<{
+  async settle(
+    holdId: string,
+    events: UsageEvent[],
+    meta: Record<string, unknown> = {},
+  ): Promise<{
     wallet: Wallet;
     cost: CostResult;
     chargedCredits: number;
@@ -1487,13 +1493,12 @@ export class CreditService {
       }
       const cost = costOf(events, this.markup);
       const wallet = await this.wallet(hold.orgId);
-      const available = Math.max(0, wallet.balanceCredits - (wallet.reservedCredits - hold.credits));
-      const charged = Math.min(cost.credits, available);
-      const planned = await this.planConsumption(
-        hold.orgId,
-        charged,
-        allowedRestrictions(events),
+      const available = Math.max(
+        0,
+        wallet.balanceCredits - (wallet.reservedCredits - hold.credits),
       );
+      const charged = Math.min(cost.credits, available);
+      const planned = await this.planConsumption(hold.orgId, charged, allowedRestrictions(events));
       const now = this.now();
       const nextBalance = Math.max(0, wallet.balanceCredits - charged);
       const nextReserved = Math.max(0, wallet.reservedCredits - hold.credits);
@@ -1695,7 +1700,12 @@ export class CreditService {
     breakdown?: Record<string, unknown>;
     /** Pass-through services default to 2x; omit to use the configured markup. */
     markup?: number;
-  }): Promise<{ wallet: Wallet; chargedCredits: number; requestedCredits: number; alreadyCharged: boolean }> {
+  }): Promise<{
+    wallet: Wallet;
+    chargedCredits: number;
+    requestedCredits: number;
+    alreadyCharged: boolean;
+  }> {
     const markup =
       Number.isFinite(input.markup) && (input.markup ?? 0) > 0
         ? (input.markup as number)
@@ -1893,7 +1903,11 @@ export class CreditService {
     };
   }
 
-  async summary(orgId: string, workspaceId = "", limit = 50): Promise<{
+  async summary(
+    orgId: string,
+    workspaceId = "",
+    limit = 50,
+  ): Promise<{
     wallet: Wallet;
     ledger: LedgerEntry[];
     lots: CreditLot[];
@@ -1907,15 +1921,3 @@ export class CreditService {
     };
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-

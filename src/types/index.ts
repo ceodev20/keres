@@ -70,6 +70,7 @@ export interface McpSettings {
   enabled: boolean;
   port: number;
   defaultPreset: McpAccessPreset;
+  workflowAuthoring?: boolean;
 }
 
 export interface McpStatus {
@@ -78,6 +79,7 @@ export interface McpStatus {
   port: number | null;
   url: string | null;
   defaultPreset: McpAccessPreset;
+  workflowAuthoring?: boolean;
   connections: number;
 }
 
@@ -85,6 +87,7 @@ export interface McpUpdates {
   enabled?: boolean;
   port?: number;
   preset?: McpAccessPreset;
+  workflowAuthoring?: boolean;
 }
 
 /** Automation Gateway settings (Stage 12). Authorization shares the MCP

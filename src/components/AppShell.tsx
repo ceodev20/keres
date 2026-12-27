@@ -10,6 +10,7 @@ import {
   Home,
   LayoutGrid,
   ListPlus,
+  Mail,
   PanelRight,
   Search,
   Settings2,
@@ -38,17 +39,39 @@ import { Toaster } from "./ui";
 import { initNotificationPolling } from "../stores/notificationStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
+import { useAuthoringBridge } from "../stores/authoringBridgeStore";
+import { subscribeAuthoringEvents } from "../services/authoring";
 import { syncCloudProfileCatalog } from "../services/cloud";
 
-const PRIMARY_NAV = [
-  { to: "/", label: "Home", icon: Home, end: true },
-  { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
-  { to: "/browsers", label: "Browsers", icon: Globe, end: false },
-  { to: "/agents", label: "Tasks", icon: WorkflowIcon, end: false },
-  { to: "/cloud", label: "Cloud", icon: Cloud, end: false },
-  { to: "/backups", label: "Backups", icon: DatabaseBackup, end: false },
-  { to: "/files", label: "Files", icon: FolderOpen, end: false },
-  { to: "/guide", label: "Guide", icon: BookOpen, end: false },
+const NAV_GROUPS = [
+  {
+    label: "Workspace",
+    items: [
+      { to: "/", label: "Home", icon: Home, end: true },
+      { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
+      { to: "/agents", label: "Tasks", icon: WorkflowIcon, end: false },
+    ],
+  },
+  {
+    label: "Run & data",
+    items: [
+      { to: "/cloud", label: "Cloud", icon: Cloud, end: false },
+      { to: "/files", label: "Files", icon: FolderOpen, end: false },
+      { to: "/backups", label: "Backups", icon: DatabaseBackup, end: false },
+    ],
+  },
+  {
+    label: "System",
+    items: [
+      { to: "/browsers", label: "Browser engines", icon: Globe, end: false },
+      { to: "/settings", label: "Settings", icon: Settings2, end: false },
+    ],
+  },
+];
+
+const SUPPORT_LINKS = [
+  { href: "https://docs.keresruntime.com", label: "Docs", icon: BookOpen },
+  { href: "mailto:hello@keresruntime.com?subject=Keres%20enquiry", label: "Contact", icon: Mail },
 ];
 
 /** Developer Mode only (ADR-070) — never rendered on the default surface. */
@@ -66,6 +89,41 @@ export function AppShell() {
   const runningCount = useRuntimeStore(
     (state) => state.runtimes.filter((runtime) => runtime.state === "RUNNING").length,
   );
+  useEffect(() => {
+    let cancelled = false;
+    let stop: (() => void) | null = null;
+    void subscribeAuthoringEvents((event) => {
+      useAuthoringBridge.getState().applyEvent(event);
+      const draft = event.draft;
+      if (draft?.steps && (draft.owner?.kind === "mcp" || draft.capture)) {
+        useHumanRecorderDraft.setState({
+          steps: draft.steps as never,
+          ...(draft.profileId ? { profileId: draft.profileId } : {}),
+          ...(draft.name ? { name: draft.name } : {}),
+          ...(draft.capture?.pageId ? { activePageId: draft.capture.pageId } : {}),
+        });
+      }
+      if (
+        event.event === "capture_started" ||
+        event.event === "focus_requested" ||
+        (draft?.capture?.status === "capturing" && event.event === "draft_updated")
+      ) {
+        navigate("/create");
+      }
+    })
+      .then((unlisten) => {
+        if (cancelled) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {
+        /* browser/test environment without Tauri event bridge */
+      });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [navigate]);
+
   const [commandOpen, setCommandOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(() => {
     try {
@@ -125,48 +183,34 @@ export function AppShell() {
           <span className="text-lg font-semibold tracking-tight text-text">Keres</span>
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto p-3" aria-label="Primary">
-          <ul className="space-y-1">
-            {PRIMARY_NAV.map((item) => (
-              <li key={item.to}>
-                <NavLink
-                  to={item.to}
-                  end={item.end}
-                  className={({ isActive }) =>
-                    `group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
-                      isActive
-                        ? "bg-brand-gradient text-white shadow-glow-sm"
-                        : "text-muted hover:bg-surface2 hover:text-text"
-                    }`
-                  }
-                >
-                  <item.icon size={16} aria-hidden="true" />
-                  <span className="flex-1">{item.label}</span>
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-
-          <div>
-            <ul className="space-y-1">
-              <li>
-                <NavLink
-                  to="/settings"
-                  end={false}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
-                      isActive
-                        ? "bg-brand-gradient text-white shadow-glow-sm"
-                        : "text-muted hover:bg-surface2 hover:text-text"
-                    }`
-                  }
-                >
-                  <Settings2 size={16} aria-hidden="true" />
-                  <span className="flex-1">Settings</span>
-                </NavLink>
-              </li>
-            </ul>
-          </div>
+        <nav className="flex-1 space-y-5 overflow-y-auto p-3" aria-label="Primary">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <p className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-faint">
+                {group.label}
+              </p>
+              <ul className="mt-1 space-y-1">
+                {group.items.map((item) => (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.end}
+                      className={({ isActive }) =>
+                        `group flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                          isActive
+                            ? "bg-brand-gradient text-white shadow-glow-sm"
+                            : "text-muted hover:bg-surface2 hover:text-text"
+                        }`
+                      }
+                    >
+                      <item.icon size={16} aria-hidden="true" />
+                      <span className="flex-1">{item.label}</span>
+                    </NavLink>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
 
           {developerMode ? (
             <div data-testid="developer-nav">
@@ -198,6 +242,21 @@ export function AppShell() {
         </nav>
 
         <div className="space-y-2 border-t border-line p-3">
+          <ul className="space-y-0.5" aria-label="Help and contact">
+            {SUPPORT_LINKS.map((link) => (
+              <li key={link.href}>
+                <a
+                  href={link.href}
+                  target={link.href.startsWith("https://") ? "_blank" : undefined}
+                  rel={link.href.startsWith("https://") ? "noreferrer" : undefined}
+                  className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface2 hover:text-text"
+                >
+                  <link.icon size={13} aria-hidden="true" />
+                  {link.label}
+                </a>
+              </li>
+            ))}
+          </ul>
           <button
             type="button"
             onClick={() => navigate("/profiles?new=1")}

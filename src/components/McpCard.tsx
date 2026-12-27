@@ -348,6 +348,31 @@ export function McpCard() {
         </div>
       </div>
 
+      <div
+        className="rounded-md border border-line bg-surface2/50 p-3"
+        data-testid="mcp-workflow-authoring"
+      >
+        <label className="flex cursor-pointer select-none items-start gap-2 text-sm text-text">
+          <input
+            type="checkbox"
+            checked={status?.workflowAuthoring ?? false}
+            onChange={(event) => void save({ workflowAuthoring: event.target.checked })}
+            disabled={saving}
+            aria-label="Let agents create and edit workflows and tasks"
+            className="mt-0.5 h-4 w-4 rounded border-line text-brand-600 accent-brand-600"
+          />
+          <span>
+            <span className="block font-medium">
+              Let agents create and edit workflows and tasks
+            </span>
+            <span className="mt-0.5 block text-xs text-muted">
+              Adds workflow authoring, capture, task, schedule, watch and workspace file tools. Off
+              by default; the browser access level above still caps what an agent can build.
+            </span>
+          </span>
+        </label>
+      </div>
+
       {error ? (
         <div className="flex items-center justify-between gap-3 rounded-md bg-red-50 p-2 text-xs text-danger-strong dark:text-danger">
           <span role="alert">{error}</span>

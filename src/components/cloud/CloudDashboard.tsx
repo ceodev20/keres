@@ -14,7 +14,12 @@ import {
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { PLAN_CLOUD_FILES_GB, creditsPerHourForSize, formatCredits, packForSize } from "../../lib/cloudPacks";
+import {
+  PLAN_CLOUD_FILES_GB,
+  creditsPerHourForSize,
+  formatCredits,
+  packForSize,
+} from "../../lib/cloudPacks";
 import { previewCloudFile } from "../../services/cloud";
 import type { CreditSummary } from "../../services/tenancy";
 import type {
@@ -141,7 +146,9 @@ function OverviewPanel(props: P) {
             </div>
             <div>
               <dt className="text-xs text-muted">Always-On</dt>
-              <dd className="font-medium text-text">{machine.alwaysOn ? "Active" : "Not active"}</dd>
+              <dd className="font-medium text-text">
+                {machine.alwaysOn ? "Active" : "Not active"}
+              </dd>
             </div>
           </dl>
           <div className="flex flex-wrap gap-2">
@@ -296,7 +303,8 @@ function WorkPanel(props: P) {
         <CardBody>
           {schedules.length === 0 ? (
             <p className="text-sm text-muted">
-              No cloud schedules yet. Use Schedule on a Cloud task below, or Copy to cloud from Tasks.
+              No cloud schedules yet. Use Schedule on a Cloud task below, or Copy to cloud from
+              Tasks.
             </p>
           ) : (
             <ul className="divide-y divide-line">
@@ -404,7 +412,8 @@ function WorkPanel(props: P) {
         <CardBody>
           {cloudTasks.length === 0 ? (
             <p className="text-sm text-muted">
-              No tasks are in the cloud yet. Use Run in Cloud from Tasks or Copy to cloud from Schedules.
+              No tasks are in the cloud yet. Use Run in Cloud from Tasks or Copy to cloud from
+              Schedules.
             </p>
           ) : (
             <ul className="divide-y divide-line">
@@ -418,16 +427,17 @@ function WorkPanel(props: P) {
                     lastJob.state,
                   );
                 return (
-                  <li key={task.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <li
+                    key={task.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2"
+                  >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-text">
                         {task.name.replace(/ \(Cloud\)$/, "")}
                       </p>
                       <p className="text-xs text-muted">
                         {task.cloudCopyOf ? "Cloud copy of your desktop task" : "Cloud task"}
-                        {lastJob
-                          ? ` - Last run: ${lastJob.state}`
-                          : " - Ready to run"}
+                        {lastJob ? ` - Last run: ${lastJob.state}` : " - Ready to run"}
                       </p>
                       {lastFailed && lastJob ? (
                         <p className="mt-1 text-xs text-danger">{jobErrorText(lastJob)}</p>
@@ -519,15 +529,11 @@ function ActivityPanel(props: P) {
                       {job.taskName || jobTask?.name || job.taskId}
                     </p>
                     <p className="text-xs text-muted">
-                      {job.scheduleLabel ||
-                        (job.kind === "manual" ? "Run once now" : "Scheduled")}{" "}
+                      {job.scheduleLabel || (job.kind === "manual" ? "Run once now" : "Scheduled")}{" "}
                       - {new Date(job.createdAtMs).toLocaleString()}
                       {job.finishedAtMs
                         ? ` - ${formatMinutes(
-                            Math.max(
-                              0,
-                              Math.round((job.finishedAtMs - job.createdAtMs) / 60_000),
-                            ),
+                            Math.max(0, Math.round((job.finishedAtMs - job.createdAtMs) / 60_000)),
                           )}`
                         : ["queued", "claimed", "running"].includes(job.state)
                           ? ` - ${
@@ -629,7 +635,9 @@ function ActivityPanel(props: P) {
                       variant={live ? "secondary" : "ghost"}
                       disabled={props.jobBusyId === job.jobId}
                       onClick={() => props.onRemoveJob(job.jobId, live)}
-                      data-testid={live ? `cloud-stop-job-${job.jobId}` : `cloud-delete-job-${job.jobId}`}
+                      data-testid={
+                        live ? `cloud-stop-job-${job.jobId}` : `cloud-delete-job-${job.jobId}`
+                      }
                     >
                       {live ? (
                         <>
@@ -863,7 +871,10 @@ function SettingsPanel(props: P) {
         />
         <CardBody className="space-y-4">
           {error ? (
-            <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            <p
+              role="alert"
+              className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+            >
               {error}
             </p>
           ) : null}
@@ -925,7 +936,10 @@ function SettingsPanel(props: P) {
       </Card>
 
       <Card>
-        <CardHeader title="Danger zone" description="These actions affect this workspace's Cloud setup." />
+        <CardHeader
+          title="Danger zone"
+          description="These actions affect this workspace's Cloud setup."
+        />
         <CardBody className="space-y-3">
           <div className="flex flex-wrap gap-2">
             <Button

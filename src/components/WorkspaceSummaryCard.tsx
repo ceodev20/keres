@@ -17,7 +17,8 @@ export function WorkspaceSummaryCard() {
       entry.workspaces.some((workspace) => workspace.workspaceId === selectedWorkspaceId),
     ) ?? orgs[0];
   const workspace =
-    org?.workspaces.find((entry) => entry.workspaceId === selectedWorkspaceId) ?? org?.workspaces[0];
+    org?.workspaces.find((entry) => entry.workspaceId === selectedWorkspaceId) ??
+    org?.workspaces[0];
 
   useEffect(() => {
     if (orgs.length === 0) void load();
@@ -29,7 +30,9 @@ export function WorkspaceSummaryCard() {
       setBilling(null);
       return;
     }
-    void getBillingSummary(orgId).then(setBilling).catch(() => setBilling(null));
+    void getBillingSummary(orgId)
+      .then(setBilling)
+      .catch(() => setBilling(null));
   }, [orgId]);
 
   const plan =
@@ -50,7 +53,7 @@ export function WorkspaceSummaryCard() {
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-text">
-              {workspace?.personal ? "Default workspace" : workspace?.name ?? "Workspaces"}
+              {workspace?.personal ? "Default workspace" : (workspace?.name ?? "Workspaces")}
             </p>
             <p className="mt-0.5 text-xs text-muted">
               {plan} plan · {count}/{limit} workspaces

@@ -260,9 +260,7 @@ export function AlertStepDialog({
           </p>
         ) : null}
         {badTokens.length > 0 ? (
-          <p className="text-xs text-danger">
-            Not available here: {badTokens.join(", ")}.
-          </p>
+          <p className="text-xs text-danger">Not available here: {badTokens.join(", ")}.</p>
         ) : null}
         <div className="rounded-xl border border-line bg-surface2/50 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -301,7 +299,9 @@ export function AlertStepDialog({
                     type="button"
                     aria-label={`Remove ${value.name}`}
                     className="text-brand-700/70 hover:text-danger dark:text-brand-300/70"
-                    onClick={() => setPicked((current) => current.filter((item) => item.name !== value.name))}
+                    onClick={() =>
+                      setPicked((current) => current.filter((item) => item.name !== value.name))
+                    }
                   >
                     <X size={10} />
                   </button>

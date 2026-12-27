@@ -14,11 +14,7 @@ import {
   safeEqual,
   validPasskey,
 } from "../pwa/auth.js";
-import {
-  availabilityState,
-  type Organization,
-  type Workspace,
-} from "../tenancy/model.js";
+import { availabilityState, type Organization, type Workspace } from "../tenancy/model.js";
 import { TenancyError, TenancyService } from "../tenancy/service.js";
 import {
   CLIENT_KEY_TTL_DAYS,
@@ -163,7 +159,12 @@ export class ClientAccessService {
     });
     for (const seat of await this.store.listSeats(workspaceId)) {
       if (seat.keyId !== keyId || seat.status === "revoked") continue;
-      await this.store.updateSeat({ ...seat, status: "revoked", revokedAtMs: now, updatedAtMs: now });
+      await this.store.updateSeat({
+        ...seat,
+        status: "revoked",
+        revokedAtMs: now,
+        updatedAtMs: now,
+      });
       await this.store.revokeSessionsForSeat(seat.seatId, now);
       await this.store.revokeClientPushForSeat(seat.seatId, now);
     }
@@ -274,14 +275,22 @@ export class ClientAccessService {
     const seat = await this.store.getSeat(seatId);
     const now = this.now();
     if (!seat || seat.status !== "setup") {
-      throw new ClientAccessError("CLIENT_SEAT_INVALID", "This setup link is no longer valid.", 403);
+      throw new ClientAccessError(
+        "CLIENT_SEAT_INVALID",
+        "This setup link is no longer valid.",
+        403,
+      );
     }
     if (!seat.setupHashB64 || seat.setupExpiresAtMs <= now) {
       throw new ClientAccessError("CLIENT_SETUP_EXPIRED", "This setup link has expired.", 410);
     }
     const candidate = await hashSessionToken(env, String(input.setupToken ?? ""));
     if (!safeEqual(candidate, seat.setupHashB64)) {
-      throw new ClientAccessError("CLIENT_SEAT_INVALID", "This setup link is no longer valid.", 403);
+      throw new ClientAccessError(
+        "CLIENT_SEAT_INVALID",
+        "This setup link is no longer valid.",
+        403,
+      );
     }
     const passkey = typeof input.passkey === "string" ? input.passkey : "";
     if (!validPasskey(passkey)) {
@@ -493,7 +502,8 @@ export class ClientAccessService {
     const title = validLabel(input.title, 120);
     const body = typeof input.body === "string" ? input.body.trim().slice(0, 1000) : "";
     if (!title) throw new ClientAccessError("CLIENT_MESSAGE_INVALID", "A title is required.", 400);
-    if (!body) throw new ClientAccessError("CLIENT_MESSAGE_INVALID", "A message body is required.", 400);
+    if (!body)
+      throw new ClientAccessError("CLIENT_MESSAGE_INVALID", "A message body is required.", 400);
     const seatId = typeof input.seatId === "string" ? input.seatId : "";
     if (seatId) {
       const seat = await this.store.getSeat(seatId);
@@ -505,9 +515,7 @@ export class ClientAccessService {
       1,
       Math.min(
         90,
-        Number.isFinite(Number(input.expiresInDays))
-          ? Math.floor(Number(input.expiresInDays))
-          : 30,
+        Number.isFinite(Number(input.expiresInDays)) ? Math.floor(Number(input.expiresInDays)) : 30,
       ),
     );
     const now = this.now();
@@ -537,11 +545,7 @@ export class ClientAccessService {
     );
   }
 
-  async archiveMessage(
-    accountId: string,
-    workspaceId: string,
-    messageId: string,
-  ): Promise<void> {
+  async archiveMessage(accountId: string, workspaceId: string, messageId: string): Promise<void> {
     await this.ownerWorkspace(accountId, workspaceId, "message.send");
     const message = await this.store.getMessage(messageId);
     if (!message || message.workspaceId !== workspaceId) {
@@ -564,9 +568,9 @@ export class ClientAccessService {
   }
 
   /** Messages visible to a client seat, with lazy delivered receipts. */
-  async clientMessages(context: ClientContext): Promise<
-    Array<AgencyMessage & { read: boolean; acknowledged: boolean }>
-  > {
+  async clientMessages(
+    context: ClientContext,
+  ): Promise<Array<AgencyMessage & { read: boolean; acknowledged: boolean }>> {
     const now = this.now();
     const messages = (await this.store.listMessages(context.workspace.workspaceId)).filter(
       (message) =>
@@ -587,7 +591,11 @@ export class ClientAccessService {
         };
         await this.store.upsertReceipt(receipt);
       }
-      out.push({ ...message, read: receipt.readAtMs > 0, acknowledged: receipt.acknowledgedAtMs > 0 });
+      out.push({
+        ...message,
+        read: receipt.readAtMs > 0,
+        acknowledged: receipt.acknowledgedAtMs > 0,
+      });
     }
     return out;
   }
@@ -634,7 +642,14 @@ export class ClientAccessService {
       pausedUntilMs: context.pausedUntilMs,
       capabilities:
         context.seat.role === "operator"
-          ? ["workspace.read", "messages.read", "runs.read", "files.read", "browser.view", "handoff"]
+          ? [
+              "workspace.read",
+              "messages.read",
+              "runs.read",
+              "files.read",
+              "browser.view",
+              "handoff",
+            ]
           : ["workspace.read", "messages.read", "files.read", "browser.view", "handoff"],
     };
   }
@@ -671,7 +686,14 @@ export class ClientAccessService {
   /** Pushes a platform announcement to matching client seats (best effort). */
   async notifyAnnouncement(
     env: Env,
-    item: { audienceKind: string; audienceIds: string[]; title: string; body: string; priority: string; link: string | null },
+    item: {
+      audienceKind: string;
+      audienceIds: string[];
+      title: string;
+      body: string;
+      priority: string;
+      link: string | null;
+    },
   ): Promise<void> {
     const message: PushMessage = {
       data: {

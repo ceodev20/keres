@@ -218,6 +218,7 @@ mod tests {
             warnings: Vec::new(),
             created_at_ms: 1,
             updated_at_ms: 2,
+            authority: None,
         }
     }
 

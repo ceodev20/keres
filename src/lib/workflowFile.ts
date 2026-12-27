@@ -143,10 +143,7 @@ export async function downloadWorkflowDefinition(
   );
   let guideRel: string | undefined;
   if (guide) {
-    guideRel = await writeBytesFile(
-      `${dir ? `${dir}/` : ""}${base}-guide.md`,
-      toBase64(guide),
-    );
+    guideRel = await writeBytesFile(`${dir ? `${dir}/` : ""}${base}-guide.md`, toBase64(guide));
   }
   return { jsonRel, guideRel };
 }

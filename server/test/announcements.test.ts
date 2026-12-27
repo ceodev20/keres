@@ -177,13 +177,11 @@ describe("platform announcements", () => {
     );
     expect(read.status).toBe(200);
     const after = await body<{ announcements: Array<{ announcementId: string; read: boolean }> }>(
-      await h.call(
-        new Request("https://backend/v1/announcements", { headers: h.as("owner_1") }),
-      ),
+      await h.call(new Request("https://backend/v1/announcements", { headers: h.as("owner_1") })),
     );
-    expect(after.announcements.find((entry) => entry.announcementId === target.announcementId)?.read).toBe(
-      true,
-    );
+    expect(
+      after.announcements.find((entry) => entry.announcementId === target.announcementId)?.read,
+    ).toBe(true);
   });
 
   it("delivers client-seat and workspace announcements to a seat", async () => {
@@ -191,14 +189,11 @@ describe("platform announcements", () => {
     const ids = await seed(h);
     const key = await body<{ code: string }>(
       await h.call(
-        new Request(
-          `https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.a}/access-keys`,
-          {
-            method: "POST",
-            headers: h.as("owner_1"),
-            body: JSON.stringify({ role: "viewer" }),
-          },
-        ),
+        new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.a}/access-keys`, {
+          method: "POST",
+          headers: h.as("owner_1"),
+          body: JSON.stringify({ role: "viewer" }),
+        }),
       ),
     );
     const exchanged = await body<{ seatId: string; setupToken: string }>(

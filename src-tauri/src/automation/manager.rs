@@ -45,6 +45,9 @@ pub struct AutomationManager {
     /// tests and harnesses that don't wire it — the pipeline never depends
     /// on it.
     mcp_capture: Mutex<Option<Arc<crate::human::mcp_capture::McpCapture>>>,
+    /// ADR-100 shared workflow authoring capture. Records successful operations
+    /// on an active capture draft owned by the authoring service.
+    authoring_capture: Mutex<Option<Arc<crate::workflows::authoring_service::WorkflowAuthoring>>>,
     /// Suspension enforcement (ADR-041 D2g): the driving floor. Playback,
     /// replay, MCP tools, tasks, and agents all funnel browser control
     /// through `execute_with_cancel` — one check here stops every driver
@@ -75,6 +78,7 @@ impl AutomationManager {
             refs: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
             mcp_capture: Mutex::new(None),
+            authoring_capture: Mutex::new(None),
             auth_gate: RwLock::new(None),
         })
     }
@@ -100,25 +104,45 @@ impl AutomationManager {
         *self.mcp_capture.lock().expect("mcp capture lock poisoned") = Some(capture);
     }
 
+    /// Attaches the shared authoring capture (ADR-100). Called once at startup
+    /// from the active workspace; each workspace capture is also indexed by
+    /// session id, so the hook is a cheap no-op when no capture is active.
+    pub fn set_authoring_capture(
+        &self,
+        authoring: Arc<crate::workflows::authoring_service::WorkflowAuthoring>,
+    ) {
+        *self
+            .authoring_capture
+            .lock()
+            .expect("authoring capture lock poisoned") = Some(authoring);
+    }
+
     /// Feeds a finished op to the MCP capture (no-op unless attached and the
     /// session is an MCP session). `Ref` targets resolve to their locator
     /// first — refs die with the live session and are useless at replay.
     fn capture_mcp_op(&self, session_id: &str, op: &AutomationOperation, succeeded: bool) {
-        let capture = self
-            .mcp_capture
-            .lock()
-            .expect("mcp capture lock poisoned")
-            .clone();
-        let Some(capture) = capture else {
-            return;
-        };
         let ref_locator = match op_target(op) {
             Some((page_id, ElementTarget::Ref { ref_id })) => {
                 self.refs_for(session_id).resolve(ref_id, page_id).ok()
             }
             _ => None,
         };
-        capture.record_op(session_id, op, succeeded, ref_locator.as_ref());
+        let capture = self
+            .mcp_capture
+            .lock()
+            .expect("mcp capture lock poisoned")
+            .clone();
+        if let Some(capture) = capture {
+            capture.record_op(session_id, op, succeeded, ref_locator.as_ref());
+        }
+        let authoring = self
+            .authoring_capture
+            .lock()
+            .expect("authoring capture lock poisoned")
+            .clone();
+        if let Some(authoring) = authoring {
+            authoring.record_capture_op(session_id, op, succeeded, ref_locator.as_ref());
+        }
     }
 
     /// The automation event bus, for interface layers that fan events out

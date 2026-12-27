@@ -177,8 +177,8 @@ impl ToolBackend for FakeBackend {
             data_dir: String::new(),
             created_at_ms: 0,
             updated_at_ms: 0,
-                chromium_browser: String::new(),
-            };
+            chromium_browser: String::new(),
+        };
         let _ = &mut descriptor;
         Ok(descriptor)
     }

@@ -54,11 +54,7 @@ function auth(): Record<string, string> {
   return { authorization: "Bearer session", "content-type": "application/json" };
 }
 
-async function enable(
-  h: ReturnType<typeof harness>,
-  profileGroupId = "pg_main",
-  workspaceId = "",
-) {
+async function enable(h: ReturnType<typeof harness>, profileGroupId = "pg_main", workspaceId = "") {
   const res = await h.call(
     new Request("https://backend/v1/cloud/enable", {
       method: "POST",
@@ -256,12 +252,8 @@ describe("cloud enable + status", () => {
     const body = (await res.json()) as {
       locations: Array<{ code: string; dataRateGroup: string }>;
     };
-    expect(body.locations.find((entry) => entry.code === "fra")?.dataRateGroup).toBe(
-      "standard",
-    );
-    expect(body.locations.find((entry) => entry.code === "jnb")?.dataRateGroup).toBe(
-      "premium",
-    );
+    expect(body.locations.find((entry) => entry.code === "fra")?.dataRateGroup).toBe("standard");
+    expect(body.locations.find((entry) => entry.code === "jnb")?.dataRateGroup).toBe("premium");
   });
 
   it("re-enabling the same profile group is idempotent", async () => {
@@ -315,9 +307,7 @@ describe("cloud enable + status", () => {
     expect(machine.providerMachineId).toBe("");
     expect(await h.store.getMachine("acct_1", "cm_stale_run")).toBeNull();
     expect(
-      h.provider.calls.some(
-        (call) => call.op === "destroy" && call.machineId === "cm_stale_run",
-      ),
+      h.provider.calls.some((call) => call.op === "destroy" && call.machineId === "cm_stale_run"),
     ).toBe(true);
   });
 
@@ -405,7 +395,13 @@ describe("cloud enable + status", () => {
     expect(runner.profileGroupId).toBe("");
     expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
 
-    const job = await h.service.runNow("acct_1", "task_second_profile", "profile_b", "", "ws_shared");
+    const job = await h.service.runNow(
+      "acct_1",
+      "task_second_profile",
+      "profile_b",
+      "",
+      "ws_shared",
+    );
     expect(job.machineId).toBe(runner.machineId);
     expect(job.workspaceId).toBe("ws_shared");
   });
@@ -1365,16 +1361,19 @@ describe("workspace execution pause", () => {
       }),
     );
     await h.call(
-      new Request(`https://backend/v1/orgs/${org.org.orgId}/workspaces/${workspaceId}/availability`, {
-        method: "PUT",
-        headers: auth(),
-        body: JSON.stringify({
-          mode: "paused",
-          pauseClientAccess: false,
-          pauseExecution: true,
-          reason: "off hours",
-        }),
-      }),
+      new Request(
+        `https://backend/v1/orgs/${org.org.orgId}/workspaces/${workspaceId}/availability`,
+        {
+          method: "PUT",
+          headers: auth(),
+          body: JSON.stringify({
+            mode: "paused",
+            pauseClientAccess: false,
+            pauseExecution: true,
+            reason: "off hours",
+          }),
+        },
+      ),
     );
     await h.service.tick();
     const jobs = await h.store.listJobs("acct_1", 20);
@@ -1455,9 +1454,9 @@ describe("ephemeral per-run execution", () => {
       summary: "done",
       errorCode: null,
     });
-    expect(h.provider.calls.some((call) => call.op === "destroy" && call.machineId === job.machineId)).toBe(
-      true,
-    );
+    expect(
+      h.provider.calls.some((call) => call.op === "destroy" && call.machineId === job.machineId),
+    ).toBe(true);
     expect(await h.store.getMachine("acct_1", job.machineId)).toBeNull();
     expect(await h.store.listMachines("acct_1")).toHaveLength(1);
   });

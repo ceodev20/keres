@@ -82,12 +82,7 @@ const DEVELOPER: Permission[] = [
   "message.send",
 ];
 
-const ADMIN: Permission[] = [
-  ...MANAGER,
-  "organization.manage",
-  "member.manage",
-  "settings.manage",
-];
+const ADMIN: Permission[] = [...MANAGER, "organization.manage", "member.manage", "settings.manage"];
 
 const OWNER: Permission[] = [...ADMIN, "organization.billing"];
 
@@ -205,7 +200,8 @@ export function availabilityState(
 ): { clientBlocked: boolean; executionBlocked: boolean; untilMs: number } {
   const availability = availabilityOf(workspace);
   const manual = availability.mode === "paused";
-  const manualActive = manual && (availability.pausedUntilMs === 0 || nowMs < availability.pausedUntilMs);
+  const manualActive =
+    manual && (availability.pausedUntilMs === 0 || nowMs < availability.pausedUntilMs);
   let inWindow = false;
   let untilMs = 0;
   if (availability.mode === "scheduled" && availability.windows.length > 0) {
@@ -240,7 +236,9 @@ function offsetFor(timezone: string, nowMs: number): number {
       timeZoneName: "shortOffset",
       hour12: false,
     });
-    const part = formatter.formatToParts(new Date(nowMs)).find((entry) => entry.type === "timeZoneName");
+    const part = formatter
+      .formatToParts(new Date(nowMs))
+      .find((entry) => entry.type === "timeZoneName");
     const match = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(part?.value ?? "");
     if (!match) return 0;
     const sign = match[1] === "-" ? -1 : 1;

@@ -144,9 +144,7 @@ describe("Backups", () => {
     await waitFor(() => expect(screen.getByTestId("restore-inspect")).toBeInTheDocument());
 
     // Untick one profile → only selector narrows to the other.
-    fireEvent.click(
-      within(screen.getByTestId("restore-inspect")).getByLabelText("Client B"),
-    );
+    fireEvent.click(within(screen.getByTestId("restore-inspect")).getByLabelText("Client B"));
     fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
     await waitFor(() =>
       expect(mock.restoreBackup).toHaveBeenCalledWith(

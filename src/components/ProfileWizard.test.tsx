@@ -21,6 +21,15 @@ vi.mock("../stores/profileStore", () => ({
   },
 }));
 
+const MANAGED_CHROMIUM = {
+  id: "managed",
+  label: "Keres Chromium",
+  version: "1",
+  executable: "",
+  source: "managed",
+  recommended: true,
+};
+
 const FREE = {
   signedIn: false,
   displayLabel: null,
@@ -52,7 +61,7 @@ describe("ProfileWizard camoufox gate", () => {
   beforeEach(() => {
     dev.value = true;
     resetUpgradeStore();
-    useEngineStore.setState({ descriptors: {} });
+    useEngineStore.setState({ descriptors: {}, chromiumCandidates: [MANAGED_CHROMIUM] });
   });
 
   it("shows the option with a Pro badge but opens upgrade on Free", () => {
@@ -109,7 +118,7 @@ describe("ProfileWizard developer-mode steps", () => {
   beforeEach(() => {
     dev.value = true;
     resetUpgradeStore();
-    useEngineStore.setState({ descriptors: {} });
+    useEngineStore.setState({ descriptors: {}, chromiumCandidates: [MANAGED_CHROMIUM] });
     useAuthStore.setState({ status: FREE });
   });
 
@@ -210,7 +219,7 @@ describe("ProfileWizard agency-first flow", () => {
     resetUpgradeStore();
     createMock.mockReset();
     createMock.mockResolvedValue({ id: "p1", name: "Work" });
-    useEngineStore.setState({ descriptors: {} });
+    useEngineStore.setState({ descriptors: {}, chromiumCandidates: [MANAGED_CHROMIUM] });
     useAuthStore.setState({ status: FREE });
   });
 
@@ -235,6 +244,7 @@ describe("ProfileWizard agency-first flow", () => {
       expect(createMock).toHaveBeenCalledWith({
         name: "Work",
         engine: "chromium",
+        chromiumBrowser: "managed",
         environment: "standard",
         appearance: undefined,
         device: undefined,

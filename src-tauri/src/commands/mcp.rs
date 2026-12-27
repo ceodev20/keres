@@ -32,6 +32,7 @@ pub struct McpUpdates {
     pub enabled: Option<bool>,
     pub port: Option<u16>,
     pub preset: Option<McpAccessPreset>,
+    pub workflow_authoring: Option<bool>,
 }
 
 #[tauri::command]
@@ -99,6 +100,9 @@ async fn apply_mcp_updates(
         }
         if let Some(preset) = updates.preset {
             config.mcp.default_preset = preset;
+        }
+        if let Some(workflow_authoring) = updates.workflow_authoring {
+            config.mcp.workflow_authoring = workflow_authoring;
         }
         config.mcp.validate()?;
         let after = serde_json::to_value(&*config)

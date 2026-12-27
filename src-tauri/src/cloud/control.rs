@@ -1333,7 +1333,10 @@ mod tests {
             }"#,
         )
         .expect("cloud status payload should deserialize");
-        let settings = status.settings.as_ref().expect("settings should be present");
+        let settings = status
+            .settings
+            .as_ref()
+            .expect("settings should be present");
         assert_eq!(settings.max_job_minutes, 15);
         assert_eq!(settings.browser_session_minutes, 60);
         assert_eq!(settings.default_profile_id, "profile_1");

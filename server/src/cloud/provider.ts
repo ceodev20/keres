@@ -53,7 +53,10 @@ export interface CloudProvider {
   egressForApp?(appName: string, region: string): Promise<{ v4: string; v6: string } | null>;
   deleteApp?(appName: string): Promise<void>;
   appUsage?(appName: string, sinceMs: number): Promise<{ bytes: number }>;
-  usageByInstance?(appName: string, sinceMs: number): Promise<Array<{ instance: string; bytes: number }>>;
+  usageByInstance?(
+    appName: string,
+    sinceMs: number,
+  ): Promise<Array<{ instance: string; bytes: number }>>;
   regions?(): Promise<CloudRegion[]>;
 }
 
@@ -141,9 +144,7 @@ export class FlyProvider implements CloudProvider {
               KERES_CONTROL_URL: this.config.controlUrl,
               KERES_IMAGE_VERSION: input.imageVersion,
               KERES_MODE: "scheduled",
-              ...(input.machineToken
-                ? { KERES_MACHINE_TOKEN: input.machineToken }
-                : {}),
+              ...(input.machineToken ? { KERES_MACHINE_TOKEN: input.machineToken } : {}),
               ...(input.env ?? {}),
             },
             mounts: [],
@@ -161,7 +162,9 @@ export class FlyProvider implements CloudProvider {
       });
       if (!machine.ok) {
         const detail = (await machine.text().catch(() => "")).slice(0, 240);
-        throw new Error(`fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`);
+        throw new Error(
+          `fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`,
+        );
       }
       const machineBody = (await machine.json()) as { id: string };
       return { providerMachineId: machineBody.id, volumeId: "" };
@@ -211,7 +214,9 @@ export class FlyProvider implements CloudProvider {
     });
     if (!machine.ok) {
       const detail = (await machine.text().catch(() => "")).slice(0, 240);
-      throw new Error(`fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`);
+      throw new Error(
+        `fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
     const machineBody = (await machine.json()) as { id: string };
     return { providerMachineId: machineBody.id, volumeId: volumeBody.id };
@@ -410,9 +415,21 @@ export class FlyProvider implements CloudProvider {
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`fixed IP read failed (${res.status})`);
     const body = (await res.json()) as
-      | Array<{ type?: string; ip?: string | null; ip_pair?: { v4?: string; v6?: string } | null; region?: string | null }>
-      | { ip_assignments?: Array<{ type?: string; ip?: string | null; ip_pair?: { v4?: string; v6?: string } | null; region?: string | null }> };
-    const rows = Array.isArray(body) ? body : body.ip_assignments ?? [];
+      | Array<{
+          type?: string;
+          ip?: string | null;
+          ip_pair?: { v4?: string; v6?: string } | null;
+          region?: string | null;
+        }>
+      | {
+          ip_assignments?: Array<{
+            type?: string;
+            ip?: string | null;
+            ip_pair?: { v4?: string; v6?: string } | null;
+            region?: string | null;
+          }>;
+        };
+    const rows = Array.isArray(body) ? body : (body.ip_assignments ?? []);
     const match = rows.find(
       (row) =>
         (row.type === "egress_pair" || row.type === "egress_v4" || row.ip_pair?.v4) &&
@@ -436,10 +453,7 @@ export class FlyProvider implements CloudProvider {
     if (sinceMs <= 0 || sinceMs >= now) return { bytes: 0 };
     // AppUsage is empty for machine-only Apps V2 in the public GraphQL API.
     // Fly's managed Prometheus endpoint is the supported source for bandwidth.
-    const seconds = Math.max(
-      60,
-      Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)),
-    );
+    const seconds = Math.max(60, Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)));
     const org = this.config.orgSlug || "personal";
     const auth = this.config.apiToken.trim().startsWith("FlyV1 ")
       ? this.config.apiToken.trim()
@@ -475,10 +489,7 @@ export class FlyProvider implements CloudProvider {
   ): Promise<Array<{ instance: string; bytes: number }>> {
     const now = Date.now();
     if (sinceMs <= 0 || sinceMs >= now) return [];
-    const seconds = Math.max(
-      60,
-      Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)),
-    );
+    const seconds = Math.max(60, Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)));
     const org = this.config.orgSlug || "personal";
     const auth = this.config.apiToken.trim().startsWith("FlyV1 ")
       ? this.config.apiToken.trim()

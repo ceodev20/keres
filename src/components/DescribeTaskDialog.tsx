@@ -21,10 +21,7 @@ import {
   subscribeWorkflowPlanProgress,
 } from "../services/workflow";
 import { toKeresError } from "../lib/errors";
-import {
-  extractPromptUrls,
-  workflowExportFromFile,
-} from "../lib/workflowFile";
+import { extractPromptUrls, workflowExportFromFile } from "../lib/workflowFile";
 import type { WorkflowDefinition, WorkflowPlan } from "../types";
 
 type Phase = "form" | "planning" | "plan" | "failed";
@@ -166,8 +163,7 @@ export function DescribeTaskDialog({
     setError(null);
     setPlan(null);
     setPhase("planning");
-    const planId =
-      resumePlanId || `plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const planId = resumePlanId || `plan_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     setPlanLog([]);
     let unlisten: (() => void) | undefined;
     try {
@@ -272,8 +268,7 @@ export function DescribeTaskDialog({
         plan.target === "browser" ||
         plan.target === "mixed" ||
         Boolean(plan.workflow.defaultProfileId);
-      const workflowProfile =
-        plan.workflow.defaultProfileId || profileId || profiles[0]?.id || "";
+      const workflowProfile = plan.workflow.defaultProfileId || profileId || profiles[0]?.id || "";
       if (needsBrowser && !workflowProfile) {
         throw new Error("Choose a browser profile before creating this task.");
       }
@@ -564,7 +559,8 @@ export function DescribeTaskDialog({
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-medium text-text">
             <Loader2 size={15} className="animate-spin text-brand-500" aria-hidden="true" />
-            Planning the workflow... {planElapsed > 0 ? `(${Math.floor(planElapsed / 60)}m ${planElapsed % 60}s)` : ""}
+            Planning the workflow...{" "}
+            {planElapsed > 0 ? `(${Math.floor(planElapsed / 60)}m ${planElapsed % 60}s)` : ""}
           </div>
           <p className="text-xs text-muted">
             {target === "apps"
@@ -702,7 +698,11 @@ export function DescribeTaskDialog({
                     {index + 1}. {step.label?.trim() || step.value || step.kind}
                   </p>
                   <p className="mt-0.5 text-[11px] text-muted">
-                    {step.kind === "ai" ? "AI subtask" : step.kind === "script" ? "Smart step" : step.kind}
+                    {step.kind === "ai"
+                      ? "AI subtask"
+                      : step.kind === "script"
+                        ? "Smart step"
+                        : step.kind}
                     {step.variable ? ` ? outputs ${step.variable}` : ""}
                   </p>
                   {step.meta?.doneWhen ? (
@@ -790,9 +790,7 @@ export function DescribeTaskDialog({
                 disabled={saving || !name.trim()}
                 data-testid="describe-create-task"
               >
-                {saving ? (
-                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                ) : null}
+                {saving ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : null}
                 {saving ? "Creating task..." : "Create task"}
               </Button>
             </div>
@@ -848,8 +846,7 @@ export function DescribeTaskDialog({
           onClose={() => setImportPickerOpen(false)}
           onPick={() => undefined}
           entryFilter={(entry) =>
-            entry.name.endsWith(".keres-workflow.json") ||
-            entry.name.endsWith(".json")
+            entry.name.endsWith(".keres-workflow.json") || entry.name.endsWith(".json")
           }
           onPickRel={(rel) => {
             void readTextFile(rel)

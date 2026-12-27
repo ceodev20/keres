@@ -410,7 +410,7 @@ fn attach_proxy_credentials(
         &UpdateProfileRequest {
             network: Some(network),
             ..Default::default()
-            },
+        },
     )?;
     ctx.core.network.on_configured(profile_id);
     Ok(())

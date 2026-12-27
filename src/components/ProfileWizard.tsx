@@ -28,7 +28,7 @@ type WizardStep = "name" | "browser" | "device" | "system" | "review";
 export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useProfileStore((state) => state.create);
   const descriptors = useEngineStore((state) => state.descriptors);
-  const chromiumCandidates = useEngineStore((state) => state.chromiumCandidates);
+  const chromiumCandidates = useEngineStore((state) => state.chromiumCandidates) ?? [];
   const loadEngines = useEngineStore((state) => state.loadAll);
   const developerMode = useDeveloperMode();
 
@@ -71,7 +71,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
 
   useEffect(() => {
     if (!open) return;
-    void loadEngines(true).catch(() => undefined);
+    void Promise.resolve(loadEngines(true)).catch(() => undefined);
   }, [open, loadEngines]);
 
   // ADR-038: Camoufox is Pro. The option stays visible for everyone; picking
@@ -157,8 +157,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         appearance: developerMode && appearance !== "host" ? appearance : undefined,
         device: developerMode && device !== "desktop" ? device : undefined,
         network: { mode: "direct", proxy: null, dnsMode: "automatic" },
-        chromiumBrowser:
-          engine === "chromium" && selectedChromium ? selectedChromium : undefined,
+        chromiumBrowser: engine === "chromium" && selectedChromium ? selectedChromium : undefined,
       });
       if (created === null) {
         // Null with no store error means the upgrade funnel opened (over-cap

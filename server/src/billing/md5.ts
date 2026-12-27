@@ -24,7 +24,7 @@ function md5ii(a: number, b: number, c: number, d: number, x: number, s: number,
   return md5cmn(c ^ (b | ~d), a, b, x, s, t);
 }
 function binlMD5(x: number[], len: number): number[] {
-  x[len >> 5] |= 0x80 << len % 32;
+  x[len >> 5] |= 0x80 << (len % 32);
   x[(((len + 64) >>> 9) << 4) + 14] = len;
   let a = 1732584193;
   let b = -271733879;

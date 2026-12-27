@@ -802,6 +802,7 @@ impl TaskManager {
             created_at_ms: 0,
             updated_at_ms: 0,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         };
         let created = self.create(copy)?;
         if cloud_copy {
@@ -2544,6 +2545,7 @@ mod tests {
             created_at_ms: 0,
             updated_at_ms: 0,
             schema_version: TASK_SCHEMA_VERSION,
+            authority: None,
         }
     }
 

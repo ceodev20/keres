@@ -138,14 +138,11 @@ describe("BYO interactive cloud browser", () => {
     expect(created.streamUrl).toContain(`/v1/cloud/sessions/${created.sessionId}/stream/`);
 
     const heartbeat = await h.call(
-      new Request(
-        `https://backend/v1/cloud/remote-login/${created.sessionId}/heartbeat`,
-        {
-          method: "POST",
-          headers: auth(),
-          body: JSON.stringify({ token: created.token }),
-        },
-      ),
+      new Request(`https://backend/v1/cloud/remote-login/${created.sessionId}/heartbeat`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ token: created.token }),
+      }),
     );
     expect(heartbeat.status).toBe(200);
     const heartbeatBody = (await heartbeat.json()) as {
@@ -258,14 +255,11 @@ describe("BYO interactive cloud browser", () => {
 
     await h.service.markSessionState(machine, created.sessionId, "bundle_saved", "saved", "");
     const saved = await h.call(
-      new Request(
-        `https://backend/v1/cloud/remote-login/${created.sessionId}/heartbeat`,
-        {
-          method: "POST",
-          headers: auth(),
-          body: JSON.stringify({ token: created.token }),
-        },
-      ),
+      new Request(`https://backend/v1/cloud/remote-login/${created.sessionId}/heartbeat`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ token: created.token }),
+      }),
     );
     const savedBody = (await saved.json()) as { stateStatus: string };
     expect(savedBody.stateStatus).toBe("saved");
@@ -307,16 +301,17 @@ describe("BYO interactive cloud browser", () => {
       source: "cloud",
       baseBundleId: bundle.bundleId,
     });
-    await h.service.completeBundleUpload(
-      "acct_1",
-      profileSave.bundleId,
-      "cloud/profile.bin",
-      20,
-    );
+    await h.service.completeBundleUpload("acct_1", profileSave.bundleId, "cloud/profile.bin", 20);
     expect(profileSave.bundleScope).toBe("profile");
     expect(bundle.bundleScope).toBe("workspace");
 
-    const job = await h.service.runNow("acct_1", "task_1", "profile_1", "Task", machine.workspaceId);
+    const job = await h.service.runNow(
+      "acct_1",
+      "task_1",
+      "profile_1",
+      "Task",
+      machine.workspaceId,
+    );
     const current = (await h.store.getMachine("acct_1", machine.machineId))!;
     const claimed = await h.service.claimJob(current);
     expect(claimed).not.toBeNull();
@@ -512,9 +507,7 @@ describe("BYO interactive cloud browser", () => {
       }),
     );
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe(
-      "CLOUD_BROWSER_ENDPOINT_REQUIRED",
-    );
+    expect(((await res.json()) as { code: string }).code).toBe("CLOUD_BROWSER_ENDPOINT_REQUIRED");
   });
 
   it("rejects a browser session while a cloud task is queued or running", async () => {
@@ -538,10 +531,9 @@ describe("BYO interactive cloud browser", () => {
 
   it("serves the BYO install script with public-url and stream port support", async () => {
     const h = harness();
-    const res = await h.call(
-      new Request("https://backend/v1/cloud/install"),
-      { KERES_BYO_IMAGE: "ghcr.io/example/keres-runner@sha256:abc" },
-    );
+    const res = await h.call(new Request("https://backend/v1/cloud/install"), {
+      KERES_BYO_IMAGE: "ghcr.io/example/keres-runner@sha256:abc",
+    });
     expect(res.status).toBe(200);
     const script = await res.text();
     expect(script).toContain("ghcr.io/example/keres-runner@sha256:abc");

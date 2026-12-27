@@ -108,8 +108,11 @@ describe("AppShell", () => {
 
     expect(screen.getByText("Home")).toBeInTheDocument();
     expect(screen.getByText("Profiles")).toBeInTheDocument();
-    expect(screen.getByText("Browsers")).toBeInTheDocument();
+    expect(screen.getByText("Browser engines")).toBeInTheDocument();
     expect(screen.getByText("Tasks")).toBeInTheDocument();
+    expect(screen.queryByText("Guide")).not.toBeInTheDocument();
+    expect(screen.getByText("Docs")).toBeInTheDocument();
+    expect(screen.getByText("Contact")).toBeInTheDocument();
     expect(screen.queryByText("Activity")).not.toBeInTheDocument();
     // Settings is a normal-user surface, never filed under "Developer".
     expect(screen.getByText("Settings")).toBeInTheDocument();

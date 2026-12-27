@@ -127,9 +127,7 @@ export function describeRunCost(cost: CostLike): CostLine {
     };
   }
   const estimate =
-    cost.costMicroUsd == null
-      ? null
-      : `${exact ? "" : "~"}${formatMicroUsd(cost.costMicroUsd)}`;
+    cost.costMicroUsd == null ? null : `${exact ? "" : "~"}${formatMicroUsd(cost.costMicroUsd)}`;
   return {
     line: tokenPart,
     title: `AI usage: ${detail}.${estimate ? ` Your provider estimate: ${estimate}.` : ""}`,

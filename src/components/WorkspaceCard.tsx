@@ -28,7 +28,9 @@ const PLAN_LABEL: Record<string, string> = {
 };
 
 function planLabel(sku: string | undefined, fallback: string): string {
-  return PLAN_LABEL[sku ?? ""] ?? (fallback === "pro" ? "Pro" : fallback === "plus" ? "Plus" : "Free");
+  return (
+    PLAN_LABEL[sku ?? ""] ?? (fallback === "pro" ? "Pro" : fallback === "plus" ? "Plus" : "Free")
+  );
 }
 
 function WorkspaceRow({
@@ -150,9 +152,7 @@ function WorkspaceRow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm font-semibold text-text">{workspace.name}</p>
-          <p className="text-xs text-faint">
-            Client workspace · {workspace.role}
-          </p>
+          <p className="text-xs text-faint">Client workspace · {workspace.role}</p>
         </div>
         <div className="flex items-center gap-1.5">
           <span
@@ -167,12 +167,7 @@ function WorkspaceRow({
           <Button size="sm" variant="ghost" onClick={() => void rename()} disabled={Boolean(busy)}>
             <Pencil size={12} /> Rename
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void archive()}
-            disabled={Boolean(busy)}
-          >
+          <Button size="sm" variant="ghost" onClick={() => void archive()} disabled={Boolean(busy)}>
             <Archive size={12} /> Archive
           </Button>
         </div>
@@ -199,12 +194,7 @@ function WorkspaceRow({
           <Switch checked={pauseExecution} onChange={setPauseExecution} label="Pause execution" />
           Pause execution
         </label>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => void save()}
-          disabled={Boolean(busy)}
-        >
+        <Button size="sm" variant="secondary" onClick={() => void save()} disabled={Boolean(busy)}>
           {busy === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           Save
         </Button>
@@ -299,14 +289,18 @@ export function WorkspaceCard() {
         ) : loading && orgs.length === 0 ? (
           <p className="text-xs text-muted">Loading workspaces…</p>
         ) : orgs.length === 0 ? (
-          <p className="text-xs text-muted">
-            Sign in to a Keres account to manage workspaces.
-          </p>
+          <p className="text-xs text-muted">Sign in to a Keres account to manage workspaces.</p>
         ) : (
           orgs.map((org) => {
             const wallet = credits[org.org.orgId]?.wallet;
             const summary = billing[org.org.orgId];
-            const planSku = summary?.plan.sku ?? (org.org.plan === "pro" ? "plan_pro" : org.org.plan === "plus" ? "plan_plus" : "plan_free");
+            const planSku =
+              summary?.plan.sku ??
+              (org.org.plan === "pro"
+                ? "plan_pro"
+                : org.org.plan === "plus"
+                  ? "plan_plus"
+                  : "plan_free");
             const limit =
               summary?.plan.workspaceLimit ??
               (planSku === "plan_pro" ? -1 : planSku === "plan_plus" ? 5 : 1);
@@ -362,11 +356,7 @@ export function WorkspaceCard() {
                         }}
                       />
                     </Field>
-                    <Button
-                      size="sm"
-                      onClick={() => void create(org.org.orgId)}
-                      disabled={loading}
-                    >
+                    <Button size="sm" onClick={() => void create(org.org.orgId)} disabled={loading}>
                       Create
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => setCreatingOrg("")}>

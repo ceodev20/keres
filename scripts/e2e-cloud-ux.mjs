@@ -33,7 +33,12 @@ await mkdir(outDir, { recursive: true });
 const auth = await fetch(`${base}/api/v1/pwa/auth/passkey`, {
   method: "POST",
   headers: { "content-type": "application/json", "x-keres-pwa": "1", origin: base },
-  body: JSON.stringify({ passkey, deviceId, deviceName: "Keres Cloud UX E2E", platform: "Playwright" }),
+  body: JSON.stringify({
+    passkey,
+    deviceId,
+    deviceName: "Keres Cloud UX E2E",
+    platform: "Playwright",
+  }),
 });
 if (!auth.ok) throw new Error(`PWA auth failed: ${auth.status}`);
 const cookie = auth.headers.getSetCookie()[0].split(";")[0];
@@ -101,9 +106,7 @@ const canvasStats = () =>
       stddev: Math.sqrt(Math.max(0, variance)),
       nonBlackRatio: nonBlack / Math.max(1, count),
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      stage: stage
-        ? { x: stage.x, y: stage.y, width: stage.width, height: stage.height }
-        : null,
+      stage: stage ? { x: stage.x, y: stage.y, width: stage.width, height: stage.height } : null,
     };
   });
 
@@ -141,7 +144,11 @@ for (const [index, profile] of profiles.entries()) {
   // the visible viewport shrinks (simulated keyboard resize).
   await page.getByRole("button", { name: "Open keyboard" }).click();
   await page.waitForTimeout(300);
-  if (!(await page.evaluate(() => document.activeElement?.classList.contains("session-keyboard-input")))) {
+  if (
+    !(await page.evaluate(() =>
+      document.activeElement?.classList.contains("session-keyboard-input"),
+    ))
+  ) {
     throw new Error(`${prefix}: remote keyboard input did not focus`);
   }
   await page.setViewportSize({ width: 430, height: 520 });
@@ -162,7 +169,11 @@ for (const [index, profile] of profiles.entries()) {
     throw new Error(`${prefix}: command bar is behind keyboard ${JSON.stringify(layout)}`);
   }
   await page.waitForTimeout(2600);
-  if (!(await page.evaluate(() => document.activeElement?.classList.contains("session-keyboard-input")))) {
+  if (
+    !(await page.evaluate(() =>
+      document.activeElement?.classList.contains("session-keyboard-input"),
+    ))
+  ) {
     throw new Error(`${prefix}: keyboard focus did not stay stable`);
   }
   await shot(`${prefix}-03-keyboard-stable`);

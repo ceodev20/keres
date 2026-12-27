@@ -334,12 +334,7 @@ export async function handleCloudRequest(
         "cloud.manage",
       );
       return json(
-        await createCloudFolder(
-          storage,
-          accountId,
-          scope.workspaceId,
-          String(body.path ?? ""),
-        ),
+        await createCloudFolder(storage, accountId, scope.workspaceId, String(body.path ?? "")),
       );
     }
     if (path === "/v1/cloud/files/copy" && req.method === "POST") {
@@ -417,7 +412,10 @@ export async function handleCloudRequest(
     }
     if (req.method === "GET" && path === "/v1/cloud/install") {
       return new Response(installScript(env), {
-        headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "no-store" },
+        headers: {
+          "content-type": "text/x-shellscript; charset=utf-8",
+          "cache-control": "no-store",
+        },
       });
     }
 
@@ -546,9 +544,7 @@ export async function handleCloudRequest(
     if (sessionHeartbeat && req.method === "POST") {
       const accountId = await sessionAccount(ctx, req, env);
       const body = await readJson(req);
-      const background = ctx.waitUntil
-        ? (task: Promise<void>) => ctx.waitUntil?.(task)
-        : undefined;
+      const background = ctx.waitUntil ? (task: Promise<void>) => ctx.waitUntil?.(task) : undefined;
       const session = await service.heartbeatSession(
         decode(sessionHeartbeat[1]),
         String(body.token ?? ""),
@@ -575,9 +571,7 @@ export async function handleCloudRequest(
     const close = /^\/v1\/cloud\/remote-login\/([^/]+)\/close\/?$/.exec(path);
     if (close && req.method === "POST") {
       const accountId = await sessionAccount(ctx, req, env);
-      const background = ctx.waitUntil
-        ? (task: Promise<void>) => ctx.waitUntil?.(task)
-        : undefined;
+      const background = ctx.waitUntil ? (task: Promise<void>) => ctx.waitUntil?.(task) : undefined;
       const body = (await req.json().catch(() => ({}))) as { skipSave?: boolean };
       const closed = await service.closeRemoteLogin(
         accountId,
@@ -590,31 +584,13 @@ export async function handleCloudRequest(
 
     const vnc = /^\/v1\/cloud\/sessions\/([^/]+)\/vnc(\/.*)?$/.exec(path);
     if (vnc) {
-      return await handleVncProxy(
-        ctx,
-        service,
-        req,
-        env,
-        url,
-        decode(vnc[1]),
-        vnc[2] ?? "",
-        false,
-      );
+      return await handleVncProxy(ctx, service, req, env, url, decode(vnc[1]), vnc[2] ?? "", false);
     }
     const selkiesStream = /^\/v1\/cloud\/sessions\/([^/]+)\/stream(\/.*)?$/.exec(path);
     if (selkiesStream) {
       // Selkies is configured with --subfolder equal to this full external
       // route, and its client derives asset/WebSocket URLs from the page URL.
-      return await handleVncProxy(
-        ctx,
-        service,
-        req,
-        env,
-        url,
-        decode(selkiesStream[1]),
-        "",
-        true,
-      );
+      return await handleVncProxy(ctx, service, req, env, url, decode(selkiesStream[1]), "", true);
     }
 
     const uploadStart = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/start\/?$/.exec(path);
@@ -638,11 +614,7 @@ export async function handleCloudRequest(
         url.searchParams.get("workspaceId") ?? "",
         "cloud.read",
       );
-      const bundle = await service.latestBundle(
-        accountId,
-        decode(latest[1]),
-        scope.workspaceId,
-      );
+      const bundle = await service.latestBundle(accountId, decode(latest[1]), scope.workspaceId);
       if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "No cloud profile state exists yet.", 404);
       return json({
         bundleId: bundle.bundleId,
@@ -683,16 +655,11 @@ export async function handleCloudRequest(
       return json(
         publicMachine(
           await service.runnerReady(machine, {
-            runnerVersion:
-              typeof body.runnerVersion === "string" ? body.runnerVersion : undefined,
-            imageVersion:
-              typeof body.imageVersion === "string" ? body.imageVersion : undefined,
+            runnerVersion: typeof body.runnerVersion === "string" ? body.runnerVersion : undefined,
+            imageVersion: typeof body.imageVersion === "string" ? body.imageVersion : undefined,
             taskSchemaVersion:
-              typeof body.taskSchemaVersion === "number"
-                ? body.taskSchemaVersion
-                : undefined,
-            publicBaseUrl:
-              typeof body.publicBaseUrl === "string" ? body.publicBaseUrl : undefined,
+              typeof body.taskSchemaVersion === "number" ? body.taskSchemaVersion : undefined,
+            publicBaseUrl: typeof body.publicBaseUrl === "string" ? body.publicBaseUrl : undefined,
           }),
         ),
       );
@@ -723,8 +690,7 @@ export async function handleCloudRequest(
         },
       });
     }
-    const runnerSessionStatus =
-      /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/status\/?$/.exec(path);
+    const runnerSessionStatus = /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/status\/?$/.exec(path);
     if (runnerSessionStatus && req.method === "GET") {
       const machine = await machineFromRequest(service, req);
       const session = await service.runnerSessionStatus(machine, decode(runnerSessionStatus[1]));
@@ -801,14 +767,19 @@ export async function handleCloudRequest(
     if (req.method === "POST" && path === "/v1/cloud/notifications") {
       const machine = await machineFromRequest(service, req);
       const body = await readJson(req);
-      const title = String(body.title ?? "").trim().slice(0, 200);
-      const message = String(body.body ?? "").trim().slice(0, 2_000);
+      const title = String(body.title ?? "")
+        .trim()
+        .slice(0, 200);
+      const message = String(body.body ?? "")
+        .trim()
+        .slice(0, 2_000);
       if (!title || !message) {
         return fail("CLOUD_INVALID_REQUEST", "Alert title and body are required.", 400);
       }
       const taskId = String(body.taskId ?? "").slice(0, 128);
       const stepSeq = Math.max(0, Number(body.stepSeq) || 0);
-      const severity = body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
+      const severity =
+        body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
       const alert = await createAlert(env, {
         accountId: machine.accountId,
         workspaceId: machine.workspaceId,
@@ -830,7 +801,11 @@ export async function handleCloudRequest(
           severity: alert.severity,
           url: "/mobile/alerts",
         },
-        options: { ttl: 86_400, urgency: severity === "critical" ? "high" : "normal", topic: `keres-alert-${taskId || alert.id}` },
+        options: {
+          ttl: 86_400,
+          urgency: severity === "critical" ? "high" : "normal",
+          topic: `keres-alert-${taskId || alert.id}`,
+        },
       });
       return json({ ok: true, alertId: alert.id });
     }
@@ -1017,8 +992,7 @@ async function handleControlProxy(
       503,
     );
   }
-  const query =
-    `?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}`;
+  const query = `?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}`;
   const upstreamHttps = `${base.https}/control${query}`;
   const upstreamHttp = `${base.http}/control${query}`;
   const headers = upstreamHeaders(req, machine);
@@ -1033,11 +1007,7 @@ async function handleControlProxy(
     console.error("cloud_control_upstream_failed", machine.provider, String(error));
     throw error;
   }
-  if (
-    upstream.status !== 101 &&
-    upstream.status >= 500 &&
-    upstreamHttp !== upstreamHttps
-  ) {
+  if (upstream.status !== 101 && upstream.status >= 500 && upstreamHttp !== upstreamHttps) {
     // New workspace apps may still be provisioning their managed certificate.
     // The HTTP edge is up as soon as the shared ingress IP exists.
     try {
@@ -1088,12 +1058,7 @@ export function streamTokenFromProtocols(header: string | null): string {
 }
 
 export function isTransientStreamStatus(status: number): boolean {
-  return (
-    status === 502 ||
-    status === 503 ||
-    status === 504 ||
-    (status >= 520 && status <= 524)
-  );
+  return status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 524);
 }
 
 export async function fetchStreamUpstream(
@@ -1102,8 +1067,7 @@ export async function fetchStreamUpstream(
   init: RequestInit,
   websocket: boolean,
   fetcher: typeof fetch = fetch,
-  sleep: (ms: number) => Promise<void> = (ms) =>
-    new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const retryable = websocket || method === "GET" || method === "HEAD";
@@ -1137,9 +1101,7 @@ export async function fetchStreamUpstream(
     await sleep(STREAM_RETRY_DELAYS_MS[attempt]);
   }
   if (!lastResponse) {
-    throw lastError instanceof Error
-      ? lastError
-      : new Error("fly_stream_upstream_unavailable");
+    throw lastError instanceof Error ? lastError : new Error("fly_stream_upstream_unavailable");
   }
   return lastResponse;
 }
@@ -1169,9 +1131,7 @@ async function handleVncProxy(
   let token = queryToken || cookieToken;
   let tokenSource = queryToken ? "query" : cookieToken ? "cookie" : "none";
   if (!token && websocket) {
-    const protocolToken = streamTokenFromProtocols(
-      req.headers.get("sec-websocket-protocol"),
-    );
+    const protocolToken = streamTokenFromProtocols(req.headers.get("sec-websocket-protocol"));
     if (protocolToken) {
       token = protocolToken;
       tokenSource = "protocol";
@@ -1205,11 +1165,7 @@ async function handleVncProxy(
       503,
     );
   }
-  const upstreamPath = keepPrefix
-    ? url.pathname
-    : rest && rest !== "/"
-      ? rest
-      : "/vnc.html";
+  const upstreamPath = keepPrefix ? url.pathname : rest && rest !== "/" ? rest : "/vnc.html";
   const suffix = `${upstreamPath}${url.search}`;
   const upstreamHttps = `${base.https}${suffix}`;
   const upstreamHttp = `${base.http}${suffix}`;
@@ -1235,11 +1191,7 @@ async function handleVncProxy(
       Boolean(upstream.webSocket),
     );
     if (upstream.status !== 101 || !upstream.webSocket) {
-      console.error(
-        "cloud_stream_ws_upstream_not_websocket",
-        machine.provider,
-        upstream.status,
-      );
+      console.error("cloud_stream_ws_upstream_not_websocket", machine.provider, upstream.status);
       return upstream;
     }
     await service.markSessionConnected(sessionId, token);
@@ -1316,12 +1268,11 @@ async function handleEnable(
     workspaceId: scope.workspaceId,
     // Managed Cloud is ephemeral-only in production (ADR-080). Tests and
     // legacy callers may still request persistent explicitly.
-    execution:
-      alwaysOn
-        ? "persistent"
-        : env.CLOUD_EPHEMERAL_ONLY === "1" || body.execution === "ephemeral"
-          ? "ephemeral"
-          : "persistent",
+    execution: alwaysOn
+      ? "persistent"
+      : env.CLOUD_EPHEMERAL_ONLY === "1" || body.execution === "ephemeral"
+        ? "ephemeral"
+        : "persistent",
     alwaysOn,
     profileGroupId,
     region,
@@ -1744,7 +1695,7 @@ async function handleRemoteLogin(
   }
   const requestedViewport = mobileViewport(body);
   const viewport = mobile
-    ? requestedViewport ?? { width: 393, height: 792 }
+    ? (requestedViewport ?? { width: 393, height: 792 })
     : mobileViewport(body, 2560, 1600);
   const requestedDpr = Number(body.viewportDpr);
   const viewportDpr =
@@ -1757,9 +1708,7 @@ async function handleRemoteLogin(
   const engine = profiles.find((entry) => entry.profileId === profileId)?.engine ?? "";
   const transport = env.CLOUD_STREAM_TRANSPORT === "selkies" ? "selkies" : "novnc";
   const x11Mode =
-    transport === "selkies" ||
-    engine.includes("gecko") ||
-    engine.includes("camoufox")
+    transport === "selkies" || engine.includes("gecko") || engine.includes("camoufox")
       ? "xvfb"
       : "tigervnc";
   const origin = publicOrigin(req, env);
@@ -1957,7 +1906,7 @@ function publicMachine(machine: CloudMachine, volumeGb = 3): Record<string, unkn
     keyMode: machine.keyMode,
     connectionMode: machine.connectionMode ?? "automatic",
     fixedIp: machine.fixedIp ?? "",
-    publicBaseUrl: machine.provider === "byo" ? machine.publicBaseUrl ?? "" : "",
+    publicBaseUrl: machine.provider === "byo" ? (machine.publicBaseUrl ?? "") : "",
     browserStreaming: machine.provider === "byo" ? Boolean(machine.publicBaseUrl) : true,
     state: machine.state,
     alwaysOn: machine.alwaysOn === true,
@@ -1989,12 +1938,7 @@ async function handleCloudFileDownload(
   workspaceId: string,
   path: string,
 ): Promise<Response> {
-  const { object, path: cleanPath } = await getCloudFile(
-    storage,
-    accountId,
-    workspaceId,
-    path,
-  );
+  const { object, path: cleanPath } = await getCloudFile(storage, accountId, workspaceId, path);
   const name = cleanPath.slice(cleanPath.lastIndexOf("/") + 1);
   const encoded = encodeURIComponent(name);
   const storedType = object.httpMetadata?.contentType ?? "";
@@ -2162,12 +2106,9 @@ async function publicSessionResponse(
     machine = await service.getMachine(session.accountId, session.machineId);
   }
   const availability = service.streamAvailability(session, machine, env.FLY_APP_NAME);
-  const retryAge =
-    now() - (session.saveProgressAtMs || session.closedAtMs || session.createdAtMs);
+  const retryAge = now() - (session.saveProgressAtMs || session.closedAtMs || session.createdAtMs);
   const saveRetryAvailable =
-    session.stateStatus === "failed" &&
-    Boolean(machine) &&
-    retryAge <= CLOUD_SAVE_RETRY_GRACE_MS;
+    session.stateStatus === "failed" && Boolean(machine) && retryAge <= CLOUD_SAVE_RETRY_GRACE_MS;
   return publicSession({
     ...session,
     streamAvailable: availability.available,

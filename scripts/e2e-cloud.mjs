@@ -89,9 +89,7 @@ async function main() {
     if (await remove.count()) {
       await remove.click();
       const dialog = page.getByRole("dialog");
-      await dialog
-        .getByRole("button", { name: "Remove setup", exact: true })
-        .click();
+      await dialog.getByRole("button", { name: "Remove setup", exact: true }).click();
       await page
         .getByRole("button", { name: /Enable Cloud/ })
         .waitFor({ state: "visible", timeout: 60000 });
@@ -182,9 +180,7 @@ async function main() {
     if (targetProfile) {
       await invoke("profile_update", {
         profileId: targetProfile.id,
-        request: originalStartup
-          ? { startupUrl: originalStartup }
-          : { clearStartupUrl: true },
+        request: originalStartup ? { startupUrl: originalStartup } : { clearStartupUrl: true },
       });
     }
 

@@ -255,7 +255,14 @@ export function findUnresolvedStepVariables(
         .map((name) => name.trim())
         .filter(Boolean),
     );
-    const texts = [step.value, step.url, step.key, step.selector, step.alert?.title, step.alert?.message]
+    const texts = [
+      step.value,
+      step.url,
+      step.key,
+      step.selector,
+      step.alert?.title,
+      step.alert?.message,
+    ]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .join("\n");
     for (const match of texts.matchAll(/\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g)) {

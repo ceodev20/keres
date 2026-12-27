@@ -783,6 +783,11 @@ type HumanRecorderProps = {
   captureOnly?: boolean;
   /** Start capture when the session/page is ready (captureOnly). */
   autoStart?: boolean;
+  /** External agent-owned capture: the pill is shown but DOM events are not
+   * recorded (MCP operations are the single source of truth). */
+  suppressCapture?: boolean;
+  /** Called when the user pauses/resumes an external (agent-driven) capture. */
+  onPauseChange?: (paused: boolean) => void;
 };
 
 export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>(
@@ -796,6 +801,8 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
       onStopped,
       captureOnly = false,
       autoStart = false,
+      suppressCapture = false,
+      onPauseChange,
     },
     ref,
   ) {
@@ -1216,8 +1223,14 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           /* memory is optional */
         }
         const values = Array.isArray(command.values)
-          ? (command.values as Array<{ name?: string; label?: string; selector?: string; attribute?: string }>)
-              .filter((value) => value?.name && value?.selector)
+          ? (
+              command.values as Array<{
+                name?: string;
+                label?: string;
+                selector?: string;
+                attribute?: string;
+              }>
+            ).filter((value) => value?.name && value?.selector)
           : [];
         for (const value of values) {
           addStepRaw(
@@ -1522,7 +1535,13 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
               if (!canRecord) continue;
               const timer = window.setTimeout(() => {
                 tabOpenTimersRef.current.delete(page.pageId);
-                if (!isRecordingRef.current || isPausedRef.current || sheetOpenRef.current || !knownTabsRef.current.has(page.pageId)) return;
+                if (
+                  !isRecordingRef.current ||
+                  isPausedRef.current ||
+                  sheetOpenRef.current ||
+                  !knownTabsRef.current.has(page.pageId)
+                )
+                  return;
                 const clicked = recentClicksRef.current.some(
                   (click) =>
                     Date.now() - click.at < 1800 &&
@@ -1560,7 +1579,13 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
             if (previousUrl && tabsInitializedRef.current && canRecord) {
               const navigationTimer = window.setTimeout(() => {
                 navigationTimersRef.current.delete(page.pageId);
-                if (!isRecordingRef.current || isPausedRef.current || sheetOpenRef.current || !knownTabsRef.current.has(page.pageId)) return;
+                if (
+                  !isRecordingRef.current ||
+                  isPausedRef.current ||
+                  sheetOpenRef.current ||
+                  !knownTabsRef.current.has(page.pageId)
+                )
+                  return;
                 if (clickOpenedPagesRef.current.delete(page.pageId)) return;
                 if (tabOpenWithUrlRef.current.get(page.pageId) === page.url) {
                   tabOpenWithUrlRef.current.delete(page.pageId);
@@ -1666,6 +1691,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
     const togglePause = useCallback(async () => {
       const next = !isPausedRef.current;
       isPausedRef.current = next;
+      onPauseChange?.(next);
       if (!sessionId) {
         setIsPaused(next);
         return;
@@ -1686,7 +1712,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           /* drain already stopped; resume clears whatever queued */
         }
       }
-    }, [sessionId, broadcastPageScript]);
+    }, [sessionId, broadcastPageScript, onPauseChange]);
 
     const processOverlayCommands = useCallback(
       (commands: Array<Record<string, unknown>>) => {
@@ -2279,6 +2305,16 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         /* channels are optional */
       }
     }, [isRecording, showAlert]);
+
+    // External agent-owned capture: keep the pill visible but suppress DOM
+    // event capture so MCP operations are the single source of truth.
+    useEffect(() => {
+      if (!sessionId || !isRecording || !suppressCapture) return;
+      const script = "(() => { window.__keresSuppressCapture = true; return 'ok'; })()";
+      void broadcastPageScript(script);
+      const id = window.setInterval(() => void broadcastPageScript(script), 1200);
+      return () => window.clearInterval(id);
+    }, [sessionId, isRecording, suppressCapture, broadcastPageScript]);
 
     // Keep the in-page pill in sync (step count, paused state, tokens, apps).
     // Broadcast is best-effort; a wedged tab must never block the recorder UI.

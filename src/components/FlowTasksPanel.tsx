@@ -79,7 +79,8 @@ export function FlowTasksPanel() {
                     <Badge tone="warning">Draft capture</Badge>
                   </div>
                   <p className="mt-0.5 truncate text-xs text-muted">
-                    {profileName(recording.profileId)} · {recording.steps.length} steps · not a task yet
+                    {profileName(recording.profileId)} · {recording.steps.length} steps · not a task
+                    yet
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

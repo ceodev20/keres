@@ -157,11 +157,7 @@ export function MobileLayout({ children }: { children: React.ReactNode }) {
         </div>
       ) : null}
       {workspaceOpen ? (
-        <div
-          className="sheet-backdrop"
-          role="presentation"
-          onClick={() => setWorkspaceOpen(false)}
-        >
+        <div className="sheet-backdrop" role="presentation" onClick={() => setWorkspaceOpen(false)}>
           <section
             className="sheet workspace-sheet"
             role="dialog"

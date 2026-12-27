@@ -40,6 +40,11 @@ PUBLIC_ORIGIN = "https://staging-api.keresruntime.com"
 binding = "LINKS"
 id = "84b1903c3e3c447b913385db6edae231"
 
+# Lead-form alert email is restricted to the verified hello@ destination.
+[[env.staging.send_email]]
+name = "LEAD_EMAIL"
+destination_address = "hello@keresruntime.com"
+
 # Cloud control plane (ADR-060): encrypted profile bundles in R2 and a
 # one-minute cron that wakes due machines, queues overlaps, and runs the
 # runaway-billing watchdog.
@@ -54,6 +59,7 @@ bucket_name = "keres-cloud-bundles-staging"
 
 [env.production]
 name = "keres-backend-production"
+workers_dev = true
 [[env.production.routes]]
 pattern = "api.keresruntime.com"
 custom_domain = true
@@ -76,6 +82,11 @@ PWA_ORIGIN = "https://app.keresruntime.com"
 [[env.production.kv_namespaces]]
 binding = "LINKS"
 id = "e62b7dd8c3d946f7b11aeb5c5c3ca1a7"
+
+# Lead-form alert email is restricted to the verified hello@ destination.
+[[env.production.send_email]]
+name = "LEAD_EMAIL"
+destination_address = "hello@keresruntime.com"
 
 [[env.production.r2_buckets]]
 binding = "CLOUD_BUNDLES"

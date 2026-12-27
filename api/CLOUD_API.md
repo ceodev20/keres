@@ -340,28 +340,28 @@ Provider lifecycle events (if the provider supports them). HMAC-verified.
 
 ## 5. Error codes
 
-| Code                         | Meaning                                           |
-| ---------------------------- | ------------------------------------------------- |
-| `CLOUD_NOT_CONFIGURED`       | Managed cloud is not enabled on this deployment   |
-| `UPGRADE_REQUIRED`           | Account lacks the cloud entitlement               |
-| `CLOUD_QUOTA_EXCEEDED`       | Monthly cloud minutes exhausted                   |
-| `CLOUD_MACHINE_NOT_FOUND`    | Unknown or unauthorized machine                   |
-| `CLOUD_JOB_NOT_FOUND`        | Unknown or expired job                            |
-| `CLOUD_JOB_LEASE_EXPIRED`    | Runner missed its lease                           |
-| `CLOUD_NEEDS_UNLOCK`         | Profile key envelope requires the desktop         |
-| `CLOUD_NEEDS_LOGIN`          | Cloud session expired and needs interactive login |
-| `CLOUD_PROVIDER_ERROR`       | Provider API rejected the operation               |
-| `CLOUD_PROVIDER_UNAVAILABLE` | Provider API is unreachable                       |
-| `CLOUD_DECRYPT_FAILED`       | Wrong key or tampered bundle                      |
-| `CLOUD_SESSION_EXPIRED`      | Remote-login token is no longer valid             |
-| `CLOUD_SESSION_CLOSED`       | Remote-login session already ended (410)          |
-| `CLOUD_BROWSER_MACHINE_GONE` | Machine disappeared while the session was live    |
-| `CLOUD_BROWSER_UNSUPPORTED`  | Runner/provider cannot stream a browser           |
-| `CLOUD_BROWSER_ENDPOINT_REQUIRED` | BYO runner has no public HTTPS browser URL   |
-| `CLOUD_RUNNER_OFFLINE`       | BYO runner has not checked in or is expired       |
-| `CLOUD_RUNNER_OUTDATED`      | Runner image does not support the requested task  |
-| `CLOUD_BUSY`                 | Machine already has a browser or cloud job        |
-| `CLOUD_RATE_LIMITED`         | Too many requests                                 |
+| Code                              | Meaning                                           |
+| --------------------------------- | ------------------------------------------------- |
+| `CLOUD_NOT_CONFIGURED`            | Managed cloud is not enabled on this deployment   |
+| `UPGRADE_REQUIRED`                | Account lacks the cloud entitlement               |
+| `CLOUD_QUOTA_EXCEEDED`            | Monthly cloud minutes exhausted                   |
+| `CLOUD_MACHINE_NOT_FOUND`         | Unknown or unauthorized machine                   |
+| `CLOUD_JOB_NOT_FOUND`             | Unknown or expired job                            |
+| `CLOUD_JOB_LEASE_EXPIRED`         | Runner missed its lease                           |
+| `CLOUD_NEEDS_UNLOCK`              | Profile key envelope requires the desktop         |
+| `CLOUD_NEEDS_LOGIN`               | Cloud session expired and needs interactive login |
+| `CLOUD_PROVIDER_ERROR`            | Provider API rejected the operation               |
+| `CLOUD_PROVIDER_UNAVAILABLE`      | Provider API is unreachable                       |
+| `CLOUD_DECRYPT_FAILED`            | Wrong key or tampered bundle                      |
+| `CLOUD_SESSION_EXPIRED`           | Remote-login token is no longer valid             |
+| `CLOUD_SESSION_CLOSED`            | Remote-login session already ended (410)          |
+| `CLOUD_BROWSER_MACHINE_GONE`      | Machine disappeared while the session was live    |
+| `CLOUD_BROWSER_UNSUPPORTED`       | Runner/provider cannot stream a browser           |
+| `CLOUD_BROWSER_ENDPOINT_REQUIRED` | BYO runner has no public HTTPS browser URL        |
+| `CLOUD_RUNNER_OFFLINE`            | BYO runner has not checked in or is expired       |
+| `CLOUD_RUNNER_OUTDATED`           | Runner image does not support the requested task  |
+| `CLOUD_BUSY`                      | Machine already has a browser or cloud job        |
+| `CLOUD_RATE_LIMITED`              | Too many requests                                 |
 
 Errors are structured as:
 

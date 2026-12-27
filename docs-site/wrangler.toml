@@ -1,0 +1,14 @@
+# Keres documentation site: user guide + MCP + webhooks only.
+# Deploy from this directory: `npx wrangler deploy`.
+account_id = "9f0a85b8305f312a984eae907dec2913"
+name = "keres-docs"
+main = "./worker.js"
+compatibility_date = "2024-06-14"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[routes]]
+pattern = "docs.keresruntime.com"
+custom_domain = true

@@ -187,8 +187,9 @@ export function createTenancyGateway(deps: TenancyDeps) {
         }
       }
 
-      const availabilityMatch =
-        /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/availability\/?$/.exec(path);
+      const availabilityMatch = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/availability\/?$/.exec(
+        path,
+      );
       if (availabilityMatch && (req.method === "PUT" || req.method === "POST")) {
         const orgId = decodeURIComponent(availabilityMatch[1]);
         const workspaceId = decodeURIComponent(availabilityMatch[2]);
@@ -198,7 +199,8 @@ export function createTenancyGateway(deps: TenancyDeps) {
           patch.mode = body.mode;
         }
         if (typeof body.timezone === "string") patch.timezone = body.timezone.slice(0, 64);
-        if (Array.isArray(body.windows)) patch.windows = body.windows as WorkspaceAvailability["windows"];
+        if (Array.isArray(body.windows))
+          patch.windows = body.windows as WorkspaceAvailability["windows"];
         if (typeof body.pauseClientAccess === "boolean") {
           patch.pauseClientAccess = body.pauseClientAccess;
         }
@@ -220,8 +222,7 @@ export function createTenancyGateway(deps: TenancyDeps) {
         });
       }
 
-      const wsMembersMatch =
-        /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/members\/?$/.exec(path);
+      const wsMembersMatch = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/members\/?$/.exec(path);
       if (wsMembersMatch) {
         const workspaceId = decodeURIComponent(wsMembersMatch[2]);
         if (req.method === "GET") {
@@ -236,8 +237,9 @@ export function createTenancyGateway(deps: TenancyDeps) {
         }
       }
 
-      const wsMemberMatch =
-        /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/members\/([^/]+)\/?$/.exec(path);
+      const wsMemberMatch = /^\/v1\/orgs\/([^/]+)\/workspaces\/([^/]+)\/members\/([^/]+)\/?$/.exec(
+        path,
+      );
       if (wsMemberMatch) {
         const workspaceId = decodeURIComponent(wsMemberMatch[2]);
         const target = decodeURIComponent(wsMemberMatch[3]);
@@ -245,12 +247,7 @@ export function createTenancyGateway(deps: TenancyDeps) {
           const body = await readJson(req);
           const role = parseOrgRole(body.role);
           if (!role) return fail("TENANCY_INVALID_REQUEST", "Unknown role.", 400);
-          const member = await service.addWorkspaceMember(
-            accountId,
-            workspaceId,
-            target,
-            role,
-          );
+          const member = await service.addWorkspaceMember(accountId, workspaceId, target, role);
           return json({ accountId: member.accountId, role: member.role });
         }
         if (req.method === "DELETE") {

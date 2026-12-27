@@ -116,11 +116,19 @@ export function TaskStepEditor({
     <Modal open={open} onClose={onClose} title={`Edit ${KIND_LABEL[step.kind] ?? step.kind}`} wide>
       <div className="space-y-3">
         <Field label="Label" htmlFor="step-edit-label">
-          <Input id="step-edit-label" value={label} onChange={(event) => setLabel(event.target.value)} />
+          <Input
+            id="step-edit-label"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+          />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="URL" htmlFor="step-edit-url">
-            <Input id="step-edit-url" value={url} onChange={(event) => setUrl(event.target.value)} />
+            <Input
+              id="step-edit-url"
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+            />
           </Field>
           <Field label="Selector" htmlFor="step-edit-selector">
             <Input
@@ -130,16 +138,32 @@ export function TaskStepEditor({
             />
           </Field>
           <Field label="Role" htmlFor="step-edit-role">
-            <Input id="step-edit-role" value={role} onChange={(event) => setRole(event.target.value)} />
+            <Input
+              id="step-edit-role"
+              value={role}
+              onChange={(event) => setRole(event.target.value)}
+            />
           </Field>
           <Field label="Accessible name" htmlFor="step-edit-name">
-            <Input id="step-edit-name" value={name} onChange={(event) => setName(event.target.value)} />
+            <Input
+              id="step-edit-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           </Field>
           <Field label="Visible text" htmlFor="step-edit-text">
-            <Input id="step-edit-text" value={text} onChange={(event) => setText(event.target.value)} />
+            <Input
+              id="step-edit-text"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
           </Field>
           <Field label="Key" htmlFor="step-edit-key">
-            <Input id="step-edit-key" value={key} onChange={(event) => setKey(event.target.value)} />
+            <Input
+              id="step-edit-key"
+              value={key}
+              onChange={(event) => setKey(event.target.value)}
+            />
           </Field>
           <Field label="Variable" htmlFor="step-edit-variable">
             <Input

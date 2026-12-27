@@ -238,3 +238,31 @@ Users should be able to:
 ## 10. Privacy Goal
 
 > **Keres should give users control over their browser environments and keep their data local by default, while making every external data flow explicit and understandable.**
+
+---
+
+## 11. Media: TTS egress and FFmpeg download (ADR-099)
+
+The `tts_generate` Rhai primitive uses the default `EdgeTtsProvider` (`kothok-edge-tts`), an online Microsoft Edge Read Aloud client. During a real script run it sends the script's utterance text and selected voice name to Microsoft's Edge TTS service and receives MP3 audio plus word timings. This is **not offline**; the script generation guide, ADR-099, and the product UI guidance state this plainly. Verification/dry-run runs and previews never contact the service and write no files.
+
+What stays local:
+
+- The generated MP3 and karaoke ASS captions are written only inside the saved-files workspace.
+- No utterance text, caption content, or media bytes are logged or included in telemetry.
+- Video rendering with `render_timeline` is fully local. FFmpeg runs as a private child process on the user's machine.
+- FFmpeg is not bundled. On first use Keres checks a managed verified copy, then a probed system FFmpeg, then downloads a pinned release gzip over HTTPS from `ffmpeg-static` GitHub releases into the local app-data `tools/` directory. The download is SHA-256 verified and only the binary plus a local `NOTICE.txt` (source, version, license, hash) are stored. No browsing data, profile data, or script content is included in the download request.
+- A system FFmpeg on `PATH` is used only if it passes the capability probe; relative `PATH` entries are ignored.
+
+The `TtsProvider` trait is a deliberate seam for a future local/offline TTS provider. Users who need no external TTS egress should avoid `tts_generate` in recipes (video rendering remains available without it) or supply a local provider once implemented.
+
+---
+
+## 12. MCP workflow authoring and capture (ADR-100)
+
+Workflow authoring through MCP is **off by default** (`Settings → AI access → Let agents create and edit workflows and tasks`). When enabled, the connected client can create drafts, capture browser work, prove steps, save workflows, and create tasks/schedules/watches using the same local data as Task Studio. Users can see the live draft and capture in Task Studio, take over editing, and disable the grant at any time.
+
+- Drafts, proofs and capture state stay on this machine under the workspace; draft events go only to the local Tauri UI.
+- Saved workflow reads returned over MCP keep the existing redaction of fill/type/upload values; draft content is visible only to its owning connection and the local user.
+- Live proof of a browser step executes that step once against the MCP-owned browser session; mutating steps can therefore change page/site state. AI steps and `workflow_plan` use Keres' configured AI provider only when `allowKeresAi` is set, and billed usage is returned.
+- Workspace file tools are sandboxed to `ai_files`; captured page content and step values are not logged or emitted in events.
+- The MCP authorization grant is separate from the browser access preset; disabling it immediately removes the authoring tools from `tools/list` and rejects further authoring calls.
