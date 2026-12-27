@@ -14,7 +14,7 @@
 
 use std::sync::Mutex;
 
-use super::model::{ClaimOutcome, Entitlement, KeresAccount, Plan, AUTH_SCHEMA_VERSION};
+use super::model::{ClaimOutcome, Entitlement, KeresAccount, Plan};
 use crate::errors::KeresError;
 
 /// Trust standing of one device (ADR-040). The server is authoritative;

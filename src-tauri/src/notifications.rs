@@ -116,6 +116,7 @@ impl NotificationManager {
     /// warnings (deduplicated by id). Transport failures are loud errors;
     /// the UI keeps its last feed and retries on the next poll (no toast
     /// spam for offline machines).
+    #[cfg(test)]
     pub fn refresh(
         &self,
         backend_url: Option<&str>,

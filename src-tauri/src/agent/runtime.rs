@@ -2802,8 +2802,7 @@ impl RunContext {
                 .with_browser_effects()
                 .with_media(media),
         );
-        let output = crate::human::script::verify_script(source, &vars, ctx, expected)
-            .map_err(|error| error)?;
+        let output = crate::human::script::verify_script(source, &vars, ctx, expected)?;
         let hash = crate::human::script::hash_output(&output);
         let payload = serde_json::json!({
             "output": output,

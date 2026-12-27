@@ -291,7 +291,7 @@ impl WatchManager {
                 None => self.ensure_target(&watch, true, false)?,
             },
         };
-        match self.install(&task_id, &handle, &watches) {
+        match self.install(task_id, &handle, &watches) {
             Ok(()) => {}
             Err(error) => {
                 self.close_handle(&handle);
@@ -1226,7 +1226,7 @@ impl WatchManager {
             let healthy = self
                 .evaluate_watch(
                     &runtime.handle,
-                    &runtime.primary(),
+                    runtime.primary(),
                     supervisor::healthy_script(),
                 )
                 .ok()

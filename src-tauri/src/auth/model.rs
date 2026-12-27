@@ -17,6 +17,7 @@ pub const FREE_PROFILE_CAP: usize = 3;
 /// profiles; only new creation above this cap is blocked.
 pub const GUEST_PROFILE_CAP: usize = 2;
 /// Guest is one install. Enforced from the install id, not account devices.
+#[allow(dead_code)]
 pub const GUEST_DEVICE_CAP: usize = 1;
 /// Registered devices per account on the Free plan (user decision, Oct 2026:
 /// Free covers a personal pair of machines; Pro is unlimited). Pro has no

@@ -368,6 +368,7 @@ pub struct TargetSnapshot {
     #[serde(default)]
     pub selector: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     pub locator: Option<crate::automation::model::Locator>,
     #[serde(default)]
     pub tag: Option<String>,

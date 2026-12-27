@@ -1529,7 +1529,7 @@ pub async fn cloud_sync_schedule(
                 "Enable Keres Cloud before scheduling a cloud run.".to_string(),
             )
         })?;
-        let recurrence = serde_json::to_value(&schedule.kind)
+        let recurrence = serde_json::to_value(schedule.kind)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| "daily".to_string());

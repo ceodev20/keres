@@ -296,8 +296,8 @@ pub fn merge_args(
     let mut filters = Vec::new();
     let mut previous_video = "[0:v]".to_string();
     let mut previous_audio = "[0:a]".to_string();
-    for index in 1..segment_names.len() {
-        let transition = normalize_transition(&scenes[index].transition)?;
+    for (index, scene) in scenes.iter().enumerate().skip(1) {
+        let transition = normalize_transition(&scene.transition)?;
         let final_output = index + 1 == segment_names.len();
         let video_label = if final_output {
             "[vout]".to_string()

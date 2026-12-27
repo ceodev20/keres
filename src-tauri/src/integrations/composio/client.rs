@@ -172,6 +172,7 @@ pub struct RemoteConfig {
 
 /// Either an upstream HTTP response (direct Composio) or an already-parsed
 /// JSON body (backend proxy). Both paths share the existing parsers.
+#[allow(clippy::large_enum_variant)]
 enum TransportResponse {
     Http(ureq::Response),
     Json(serde_json::Value),

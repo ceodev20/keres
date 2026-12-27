@@ -233,8 +233,7 @@ pub fn build_catalog(composio: &ComposioManager, prompt: &str) -> AppCatalog {
                 &prompt_tokens,
             ))
         });
-        let mut shown = 0usize;
-        for tool in tools {
+        for (shown, tool) in tools.into_iter().enumerate() {
             if tool_budget == 0 || shown >= 10 {
                 break;
             }
@@ -263,7 +262,6 @@ pub fn build_catalog(composio: &ComposioManager, prompt: &str) -> AppCatalog {
                     .collect::<String>()
                     .replace(['\n', '\r'], " ")
             ));
-            shown += 1;
             tool_budget -= 1;
         }
     }

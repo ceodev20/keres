@@ -670,19 +670,6 @@ impl BrowserContext {
         Ok(sniff_summary(&context, refresh))
     }
 
-    /// Build the HTTP headers for a sniffed GET. Cookie values and raw header
-    /// values never leave Rust; the caller only uses this vector internally.
-    ///
-    /// A navigate can redirect (nairaland.com -> www.nairaland.com), so the
-    /// captured key and the caller's key are not always byte-identical. Aliases
-    /// cover the www/non-www and trailing-slash forms. If no context exists at
-    /// all, capture one now: `http_get_sniffed(url)` is itself an explicit
-    /// request for browser transport, and this keeps an otherwise-correct
-    /// recipe from failing after a redirect.
-    fn sniffed_headers(&self, url: &str) -> Result<Vec<(String, String)>, String> {
-        self.sniffed_request(url).map(|(headers, _)| headers)
-    }
-
     fn lookup_sniffed_origin(
         &self,
         url: &str,
@@ -7268,7 +7255,6 @@ fn output_row_urls(value: &serde_json::Value) -> Option<(usize, Vec<String>)> {
 /// one row (the live Nairaland CSV failure), and must not answer a detail-rich
 /// page with pagination/social/section links. Structural only; pages with no
 /// detail links are untouched.
-
 fn request_wants_detail_content(request: &str) -> bool {
     let lower = request.to_ascii_lowercase();
     ["content", "body", "post text", "article text", "full text"]
@@ -8453,8 +8439,7 @@ fn profile_name_in_item(element: &scraper::ElementRef<'_>, title: &str) -> Optio
         };
         let text = normalize_text(&el_text(&anchor));
         let len = text.chars().count();
-        if len < 2
-            || len > 80
+        if !(2..=80).contains(&len)
             || text == title
             || text.eq_ignore_ascii_case("view profile")
             || text.chars().all(|ch| ch.is_ascii_digit())
@@ -9691,6 +9676,7 @@ fn local_follow_output(prompt: &str, file: Option<&str>, url: Option<&str>) -> (
 /// page, visit each detail page, extract title/content/author/date, and write
 /// JSON/CSV. It is intentionally generic: no site name, class or field schema
 /// is hard-coded. Returns `None` when the request does not follow detail URLs.
+#[cfg(test)]
 pub fn local_follow_recipe(prompt: &str) -> Option<(String, String)> {
     local_follow_recipe_impl(prompt, "")
 }
@@ -10018,7 +10004,7 @@ fn article_readable_text(element: &scraper::ElementRef<'_>) -> String {
     }
     let lines: Vec<String> = out
         .lines()
-        .map(|line| normalize_text(line))
+        .map(normalize_text)
         .filter(|line| !line.is_empty())
         .collect();
     lines.join("\n")
@@ -11319,7 +11305,7 @@ fn empty_table_columns(header: &[String], data: &[Vec<String>]) -> Vec<String> {
     for index in 0..width {
         let is_empty = data
             .iter()
-            .all(|row| row.get(index).map_or(true, |value| value.trim().is_empty()));
+            .all(|row| row.get(index).is_none_or(|value| value.trim().is_empty()));
         if is_empty {
             empty.push(
                 header
@@ -14644,7 +14630,7 @@ article
                         let read = stream.read(&mut buffer).unwrap_or(0);
                         let request = String::from_utf8_lossy(&buffer[..read]);
                         let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                        let (title, body) = if path == "/" {
+                        let (_title, body) = if path == "/" {
                             (
                                 "Listing".to_string(),
                                 "<html><body><main><article><a href=\"/topic/1\">First Topic</a></article><article><a href=\"/topic/2\">Second Topic</a></article></main></body></html>".to_string(),
@@ -14664,7 +14650,7 @@ article
                         };
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            body.as_bytes().len(),
+                            body.len(),
                             body
                         );
                         let _ = stream.write_all(response.as_bytes());

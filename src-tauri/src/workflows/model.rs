@@ -74,21 +74,13 @@ pub struct WorkflowVariable {
     pub secret: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowSettings {
     /// Per-run AI repair budget inherited from the recording. `None` means the
     /// engine default; `Some(0)` disables repairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_fix_budget: Option<u32>,
-}
-
-impl Default for WorkflowSettings {
-    fn default() -> Self {
-        Self {
-            ai_fix_budget: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

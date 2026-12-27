@@ -45,6 +45,7 @@ fn filter_for(filter: Option<&WatchFilter>) -> Option<RuleFilter> {
     })
 }
 
+#[cfg(test)]
 pub fn install_script(task_id: &str, watch: &WatchTrigger) -> String {
     install_script_many(task_id, std::slice::from_ref(watch))
 }

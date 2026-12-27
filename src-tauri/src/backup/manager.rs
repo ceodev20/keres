@@ -199,6 +199,7 @@ impl BackupManager {
     /// into a folder the backup itself collects (self-inclusion) — an
     /// engine-created temp file that is uploaded and deleted immediately
     /// cannot self-include, and it lives outside every collected scope.
+    #[cfg(test)]
     pub(crate) fn create_workspace_staging(
         &self,
         dest: &Path,

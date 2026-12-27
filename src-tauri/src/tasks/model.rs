@@ -309,6 +309,7 @@ where
 {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
+    #[allow(clippy::large_enum_variant)]
     enum OneOrMany {
         One(crate::watch::model::WatchTrigger),
         Many(Vec<crate::watch::model::WatchTrigger>),

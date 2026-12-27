@@ -990,8 +990,10 @@ impl WorkflowAuthoring {
                             self.verify_session_owner(ctx, session_id.unwrap_or(""))?;
                         }
                         let recording = single_step_recording(draft, step);
-                        let mut options = PlaybackRunOptions::default();
-                        options.authority = Some(self.draft_authority(ctx, draft));
+                        let options = PlaybackRunOptions {
+                            authority: Some(self.draft_authority(ctx, draft)),
+                            ..Default::default()
+                        };
                         let result = playback_recording_with_ai(
                             &recording,
                             &self.automation,
@@ -1643,8 +1645,10 @@ impl WorkflowAuthoring {
             self.verify_session_owner(ctx, session_id.unwrap_or(""))?;
         }
         let recording = draft_as_recording(&draft);
-        let mut options = PlaybackRunOptions::default();
-        options.authority = Some(authority.clone());
+        let options = PlaybackRunOptions {
+            authority: Some(authority.clone()),
+            ..Default::default()
+        };
         let ai_manager = if allow_ai && authority.allow_generative_ai {
             Some(self.agents.providers())
         } else {
@@ -1806,14 +1810,13 @@ impl WorkflowAuthoring {
                 .unwrap_or("")
                 .trim()
                 .is_empty()
+            && workflow.default_profile_id.as_deref() != Some(session_profile.as_str())
         {
-            if workflow.default_profile_id.as_deref() != Some(session_profile.as_str()) {
-                return Err(invalid(format!(
-                    "workflow '{}' belongs to profile '{}' and cannot replay in this session's profile",
-                    workflow.workflow_id,
-                    workflow.default_profile_id.as_deref().unwrap_or("")
-                )));
-            }
+            return Err(invalid(format!(
+                "workflow '{}' belongs to profile '{}' and cannot replay in this session's profile",
+                workflow.workflow_id,
+                workflow.default_profile_id.as_deref().unwrap_or("")
+            )));
         }
         let effective_profile = workflow
             .default_profile_id

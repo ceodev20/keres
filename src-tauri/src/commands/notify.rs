@@ -27,7 +27,7 @@ fn effective_url(backend: &BackendInfo) -> Option<&str> {
 fn audience_for(status_signed_in: bool, plan: &str) -> &'static str {
     if !status_signed_in {
         "anonymous"
-    } else if (plan == "pro" || plan == "plus") {
+    } else if plan == "pro" || plan == "plus" {
         "pro"
     } else {
         "free"

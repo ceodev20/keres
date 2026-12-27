@@ -140,22 +140,13 @@ impl WatchField {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchHealth {
     #[serde(default)]
     pub reload_after_minutes: u64,
     #[serde(default)]
     pub watchdog_minutes: u64,
-}
-
-impl Default for WatchHealth {
-    fn default() -> Self {
-        Self {
-            reload_after_minutes: 0,
-            watchdog_minutes: 0,
-        }
-    }
 }
 
 fn default_cooldown() -> u64 {

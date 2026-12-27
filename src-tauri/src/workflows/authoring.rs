@@ -211,7 +211,7 @@ fn batch_system_prompt() -> String {
 fn parse_json_object<T: DeserializeOwned>(text: &str) -> Result<T, KeresError> {
     let (fragment, complete) = extract_json_fragment(text);
     match serde_json::from_str::<T>(&fragment) {
-        Ok(value) => return Ok(value),
+        Ok(value) => Ok(value),
         Err(first) => {
             if !complete {
                 for end in repair_cut_points(&fragment) {
@@ -231,6 +231,7 @@ fn parse_json_object<T: DeserializeOwned>(text: &str) -> Result<T, KeresError> {
     }
 }
 
+#[cfg(test)]
 fn parse_step_batch(text: &str) -> Result<ModelStepBatch, KeresError> {
     let batch: ModelStepBatch = parse_json_object(text)?;
     for (index, value) in batch.steps.iter().enumerate() {
@@ -691,7 +692,7 @@ fn complete_step_batch_with_retries(
                 if timed_out {
                     let next_target = target_steps.saturating_sub(1).max(PLAN_MIN_BATCH_STEPS);
                     target_steps = next_target;
-                    output_budget = output_budget.min(4_096).max(2_048);
+                    output_budget = output_budget.clamp(2_048, 4_096);
                     hint = Some(format!(
                         "The previous request timed out. Return at most {target_steps} compact workflow steps now; keep JSON small and omit commentary."
                     ));
@@ -742,7 +743,7 @@ fn complete_step_batch_with_retries(
                 )));
             }
             output_budget = next_output_budget(output_budget);
-            target_steps = target_steps.min(3).max(PLAN_MIN_BATCH_STEPS);
+            target_steps = target_steps.clamp(PLAN_MIN_BATCH_STEPS, 3);
             hint = Some(format!(
                 "The previous answer was cut off. Return at most {target_steps} compact steps in this retry, with compact JSON and no repeated context."
             ));
@@ -768,17 +769,6 @@ fn complete_step_batch_with_retries(
         }
     }
     Err(last_error.unwrap_or_else(|| KeresError::invalid_argument(format!("{label} failed"))))
-}
-
-fn system_prompt() -> String {
-    format!(
-        "{AUTHORING_KB}\n\nReturn ONLY one JSON object matching the output shape. \
-         Do not use markdown fences. Do not add commentary. \
-         Use only the allowed HumanStep kinds. Never invent selectors; use semantic \
-         role/name/text and add a warning when a real page was not inspected. \
-         Return the complete workflow; do not shorten or omit steps to fit a budget. \
-         Keep the JSON compact and do not repeat page evidence in the output."
-    )
 }
 
 fn extract_json_fragment(text: &str) -> (String, bool) {
@@ -840,11 +830,7 @@ fn close_open_json(fragment: &str) -> Option<String> {
             '"' => in_string = true,
             '{' => stack.push('}'),
             '[' => stack.push(']'),
-            '}' | ']' => {
-                if stack.pop() != Some(ch) {
-                    return None;
-                }
-            }
+            '}' | ']' if stack.pop() != Some(ch) => return None,
             _ => {}
         }
     }
@@ -895,6 +881,7 @@ fn repair_cut_points(fragment: &str) -> Vec<usize> {
     points
 }
 
+#[allow(clippy::question_mark)]
 fn condition_from_string(raw: &str) -> Option<serde_json::Value> {
     let text = raw.trim();
     let (left, operator, right) = if let Some((left, right)) = text.split_once("!=") {
@@ -1169,6 +1156,7 @@ fn normalize_step_value(mut value: serde_json::Value) -> serde_json::Value {
     value
 }
 
+#[cfg(test)]
 fn decode_model_plan(json: &str) -> Result<ModelPlan, KeresError> {
     let plan: ModelPlan = serde_json::from_str(json).map_err(|error| {
         KeresError::invalid_argument(format!("the AI plan was not valid workflow JSON: {error}"))
@@ -1207,10 +1195,11 @@ fn decode_model_plan(json: &str) -> Result<ModelPlan, KeresError> {
     Ok(plan)
 }
 
+#[cfg(test)]
 fn parse_plan(text: &str) -> Result<ModelPlan, KeresError> {
     let (fragment, complete) = extract_json_fragment(text);
     match decode_model_plan(&fragment) {
-        Ok(plan) => return Ok(plan),
+        Ok(plan) => Ok(plan),
         Err(first) => {
             if !complete {
                 for end in repair_cut_points(&fragment) {
@@ -1227,7 +1216,7 @@ fn parse_plan(text: &str) -> Result<ModelPlan, KeresError> {
                     }
                 }
             }
-            return Err(first);
+            Err(first)
         }
     }
 }
@@ -1553,12 +1542,12 @@ fn prepare_repair_step(
             if !caps.is_empty() {
                 step.meta
                     .insert("capabilities".to_string(), caps.join(", "));
-                if caps.iter().any(|cap| *cap == "destructive") {
+                if caps.contains(&"destructive") {
                     warnings.push(format!(
                         "Repaired Smart step {} can delete files inside the Keres workspace.",
                         index + 1
                     ));
-                } else if caps.iter().any(|cap| *cap == "network") {
+                } else if caps.contains(&"network") {
                     warnings.push(format!(
                         "Repaired Smart step {} can make network requests.",
                         index + 1
@@ -1718,7 +1707,6 @@ fn repair_plan(
     Ok(warnings)
 }
 
-#[allow(dead_code)]
 #[allow(dead_code)]
 fn validate_plan_producers(
     workflow: &mut WorkflowDefinition,
@@ -1968,7 +1956,7 @@ pub fn generate_plan(
             .iter()
             .rev()
             .take(6)
-            .filter_map(|value| {
+            .map(|value| {
                 let kind = value
                     .get("kind")
                     .and_then(|kind| kind.as_str())
@@ -1977,7 +1965,7 @@ pub fn generate_plan(
                     .get("label")
                     .and_then(|label| label.as_str())
                     .unwrap_or(kind);
-                Some(format!("{kind}: {label}"))
+                format!("{kind}: {label}")
             })
             .collect::<Vec<_>>()
             .join(" | ");
@@ -2139,12 +2127,12 @@ pub fn generate_plan(
                 if !caps.is_empty() {
                     step.meta
                         .insert("capabilities".to_string(), caps.join(", "));
-                    if caps.iter().any(|cap| *cap == "destructive") {
+                    if caps.contains(&"destructive") {
                         warnings.push(format!(
                             "Smart step {} can delete files inside the Keres workspace. Review its source before running.",
                             index + 1
                         ));
-                    } else if caps.iter().any(|cap| *cap == "network") {
+                    } else if caps.contains(&"network") {
                         warnings.push(format!(
                             "Smart step {} can make network requests. Review its source before running.",
                             index + 1

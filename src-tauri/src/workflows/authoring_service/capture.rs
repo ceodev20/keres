@@ -94,7 +94,7 @@ impl WorkflowAuthoring {
             .get("driver")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|value| ["agent", "human", "both"].contains(&value))
+            .filter(|value| ["agent", "human", "both"].contains(value))
             .unwrap_or("agent")
             .to_string();
         let existing_draft = if let Some(draft_id) = args.get("draftId").and_then(Value::as_str) {

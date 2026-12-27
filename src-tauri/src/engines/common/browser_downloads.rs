@@ -87,8 +87,7 @@ pub fn write_chromium_download_prefs(
         "safebrowsing.enabled".to_string(),
         serde_json::Value::Bool(true),
     );
-    let bytes = serde_json::to_vec_pretty(&root)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+    let bytes = serde_json::to_vec_pretty(&root).map_err(std::io::Error::other)?;
     std::fs::write(&path, bytes)
 }
 

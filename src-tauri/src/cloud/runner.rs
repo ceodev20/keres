@@ -8,6 +8,8 @@
 //! It does not implement a second browser lifecycle, a second task system,
 //! or a provider API. All execution goes through `CliCore` and `TaskManager`.
 
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -110,7 +112,7 @@ fn interactive_mode(
     let result = interactive_mode_inner(client, image_version, machine_id, vnc_ready);
     if let Err(error) = &result {
         if !session_id.is_empty() {
-            report_session_phase_error(client, &session_id, "failed", &error.code, &error.message);
+            report_session_phase_error(client, &session_id, "failed", error.code, &error.message);
         }
         log::error!(
             "cloud interactive failed code={} message={}",
@@ -1326,8 +1328,7 @@ fn execute_job_inner(
                 .attempts(&job.task_id)
                 .ok()?
                 .into_iter()
-                .filter(|attempt| !before.contains(&attempt.attempt_id))
-                .next_back()
+                .rfind(|attempt| !before.contains(&attempt.attempt_id))
                 .and_then(|attempt| {
                     attempt.error.map(|failure| {
                         format!(
@@ -1359,8 +1360,7 @@ fn execute_job_inner(
                 .tasks
                 .attempts(&job.task_id)?
                 .into_iter()
-                .filter(|attempt| !before.contains(&attempt.attempt_id))
-                .next_back();
+                .rfind(|attempt| !before.contains(&attempt.attempt_id));
             if let Some(attempt) = terminal {
                 match attempt.status {
                     AttemptStatus::Completed => return Ok(()),

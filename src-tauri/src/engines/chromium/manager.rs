@@ -158,7 +158,7 @@ impl ChromiumRuntimeManager {
                 let executable = std::fs::canonicalize(&path).unwrap_or(path);
                 if !out
                     .iter()
-                    .any(|item| PathBuf::from(&item.executable) == executable)
+                    .any(|item| Path::new(&item.executable) == executable.as_path())
                 {
                     out.push(ChromiumCandidate {
                         id: "env".to_string(),
@@ -178,7 +178,7 @@ impl ChromiumRuntimeManager {
             let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
             if out
                 .iter()
-                .any(|item| PathBuf::from(&item.executable) == canonical)
+                .any(|item| Path::new(&item.executable) == canonical.as_path())
             {
                 continue;
             }

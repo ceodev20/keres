@@ -71,6 +71,7 @@ pub fn interactive_device_scale_factor() -> f64 {
     effective_interactive_scale(mobile, requested, interactive_screen_size())
 }
 
+#[cfg(target_os = "linux")]
 pub fn interactive_physical_screen_size() -> (u32, u32) {
     let (width, height) = interactive_screen_size();
     let scale = interactive_device_scale_factor();
