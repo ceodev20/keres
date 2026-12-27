@@ -7785,7 +7785,7 @@ fn open_replay_tab(
     step: &HumanStep,
     run_opts: Option<&PlaybackRunOptions>,
 ) -> Result<(), KeresError> {
-    let clipboard = clipboard_text(run_opts);
+    let clipboard = clipboard_for(run_opts);
     let url = step
         .url
         .as_ref()
@@ -8187,7 +8187,7 @@ fn clipboard_allowed(options: &PlaybackRunOptions) -> bool {
         .unwrap_or(true)
 }
 
-fn clipboard_text(options: Option<&PlaybackRunOptions>) -> Option<String> {
+fn clipboard_for(options: Option<&PlaybackRunOptions>) -> Option<String> {
     if options.map(clipboard_allowed).unwrap_or(true) {
         read_clipboard()
     } else {
@@ -9764,7 +9764,7 @@ pub fn execute_step(
             // baked into the step value. Destination: a picked element, the
             // currently focused field, or straight into a variable (no page
             // interaction at all).
-            let raw_clip = clipboard_text(run_opts).unwrap_or_default();
+            let raw_clip = clipboard_for(run_opts).unwrap_or_default();
             let text = if raw_clip.is_empty() {
                 step.value
                     .as_ref()

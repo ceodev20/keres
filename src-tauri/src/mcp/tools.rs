@@ -1470,7 +1470,9 @@ fn handle_wait_for_download(
         timeout,
     )
     .map_err(ToolError::invalid_params)?;
-    Ok(ToolCallResult::structured(&file))
+    let value = serde_json::to_value(&file)
+        .map_err(|error| ToolError::invalid_params(format!("unserializable download: {error}")))?;
+    Ok(ToolCallResult::structured(&value))
 }
 
 // --- schema helpers ----------------------------------------------------------
