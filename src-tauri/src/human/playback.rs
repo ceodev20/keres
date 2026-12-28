@@ -15646,7 +15646,7 @@ mod tests {
             ),
             false,
         );
-        assert!(missing.contains("does not exist inside the workspace"));
+        assert!(missing.contains("cannot read that file"));
     }
 
     #[test]
