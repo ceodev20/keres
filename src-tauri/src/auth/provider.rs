@@ -1046,7 +1046,7 @@ fn map_status(code: u16) -> KeresError {
             crate::errors::ErrorCategory::Cloud,
             "Too many sign-in attempts. Wait a minute and try again.",
         ),
-        502 | 503 | 504 => KeresError::new(
+        502..=504 => KeresError::new(
             "AUTH_SERVICE_UNAVAILABLE",
             crate::errors::ErrorCategory::Cloud,
             "The Keres sign-in service is temporarily unavailable. Try again shortly.",

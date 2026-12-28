@@ -1151,7 +1151,7 @@ pub(crate) fn build_workspace_core(
         Arc::clone(&enterprise),
         Arc::clone(composio),
         Some(
-            Arc::new(tasks::alert::ControlAlertSink::new(Arc::clone(&auth)))
+            Arc::new(tasks::alert::ControlAlertSink::new(Arc::clone(auth)))
                 as Arc<dyn tasks::alert::KeresAlertSink>,
         ),
         Arc::clone(&promote_stash),
