@@ -2047,19 +2047,40 @@ impl WatchManager {
             Some(page) => (page.page_id, false),
             None => {
                 let page = self.sessions.create_page(&session_id)?;
-                let result = self.automation.execute(AutomationRequest {
-                    session_id: session_id.clone(),
-                    action_id: None,
-                    operation: AutomationOperation::Navigate {
-                        page_id: page.page_id.clone(),
-                        url: watch.page_url.clone(),
-                        wait_until: Some(NavigationWaitUntil::DomContentLoaded),
-                    },
-                })?;
-                if result.status != ActionStatus::Completed {
+                let mut last_error = None;
+                let mut opened = false;
+                for attempt in 0..2 {
+                    let result = self.automation.execute(AutomationRequest {
+                        session_id: session_id.clone(),
+                        action_id: None,
+                        operation: AutomationOperation::Navigate {
+                            page_id: page.page_id.clone(),
+                            url: watch.page_url.clone(),
+                            wait_until: Some(NavigationWaitUntil::DomContentLoaded),
+                        },
+                    });
+                    match result {
+                        Ok(result) if result.status == ActionStatus::Completed => {
+                            opened = true;
+                            break;
+                        }
+                        Ok(result) => {
+                            last_error = result.error.map(|error| error.message);
+                        }
+                        Err(error) => last_error = Some(error.message),
+                    }
+                    if attempt == 0 {
+                        std::thread::sleep(Duration::from_millis(1_500));
+                    }
+                }
+                if !opened {
+                    let _ = self.sessions.close_page(&session_id, &page.page_id);
+                    let detail = last_error
+                        .map(|message| format!(": {message}"))
+                        .unwrap_or_default();
                     return Err(KeresError::navigation_failed(format!(
-                        "could not open {}",
-                        watch.page_url
+                        "could not open {}{}",
+                        watch.page_url, detail
                     )));
                 }
                 (page.page_id, true)

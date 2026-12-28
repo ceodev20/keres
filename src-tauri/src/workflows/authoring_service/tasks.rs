@@ -83,7 +83,11 @@ impl WorkflowAuthoring {
                 Ok(json!({ "task": self.tasks.rearm(required_str(&args, "taskId")?)? }))
             }
             "task_duplicate" => {
-                Ok(json!({ "task": self.tasks.duplicate(required_str(&args, "taskId")?)? }))
+                let copy = self.tasks.duplicate(required_str(&args, "taskId")?)?;
+                let _ = self
+                    .enterprise
+                    .register_resource(crate::enterprise::model::ResourceKind::Task, &copy.id);
+                Ok(json!({ "task": copy }))
             }
             "task_attempts" => {
                 let id = required_str(&args, "taskId")?;
@@ -366,6 +370,9 @@ impl WorkflowAuthoring {
             }
         }
         let mut task = self.tasks.create(definition)?;
+        let _ = self
+            .enterprise
+            .register_resource(crate::enterprise::model::ResourceKind::Task, &task.id);
         if args
             .get("activate")
             .and_then(Value::as_bool)
