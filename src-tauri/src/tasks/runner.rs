@@ -218,6 +218,7 @@ pub trait TaskRunner: Send + Sync {
         agent_id: Option<&str>,
         _vars: &std::collections::HashMap<String, String>,
         _target: Option<&crate::tasks::model::ReplayTarget>,
+        _workflow_revision: Option<u32>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         self.start_workflow(workflow_id, profile_override, agent_id)
     }
@@ -431,15 +432,13 @@ impl RecordingRunner {
         profile_override: Option<&str>,
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
-        let workflow = self.workflows.load(workflow_id)?;
-        let authority = workflow.authority.clone();
-        self.run_human_recording(
-            self.workflow_as_recording(workflow),
+        self.start_workflow_with_vars(
+            workflow_id,
             profile_override,
             agent_id,
             &std::collections::HashMap::new(),
             None,
-            authority,
+            None,
         )
     }
 
@@ -450,8 +449,12 @@ impl RecordingRunner {
         agent_id: Option<&str>,
         vars: &std::collections::HashMap<String, String>,
         target: Option<&crate::tasks::model::ReplayTarget>,
+        workflow_revision: Option<u32>,
     ) -> Result<ExecutionDescriptor, KeresError> {
-        let workflow = self.workflows.load(workflow_id)?;
+        let workflow = match workflow_revision {
+            Some(revision) => self.workflows.load_revision(workflow_id, revision)?,
+            None => self.workflows.load(workflow_id)?,
+        };
         let authority = workflow.authority.clone();
         self.run_human_recording(
             self.workflow_as_recording(workflow),
@@ -1041,6 +1044,7 @@ impl TaskRunner for RecordingRunner {
                 agent_id,
                 vars,
                 target,
+                None,
             );
         }
         if recording_id.starts_with("hrec_") {
@@ -1051,6 +1055,7 @@ impl TaskRunner for RecordingRunner {
                     agent_id,
                     vars,
                     target,
+                    None,
                 );
             }
             let recording = self.human.load(recording_id)?;
@@ -1121,6 +1126,7 @@ impl TaskRunner for RecordingRunner {
         agent_id: Option<&str>,
         vars: &std::collections::HashMap<String, String>,
         target: Option<&crate::tasks::model::ReplayTarget>,
+        workflow_revision: Option<u32>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         RecordingRunner::start_workflow_with_vars(
             self,
@@ -1129,6 +1135,7 @@ impl TaskRunner for RecordingRunner {
             agent_id,
             vars,
             target,
+            workflow_revision,
         )
     }
 

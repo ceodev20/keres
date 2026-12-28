@@ -246,6 +246,7 @@ pub fn script_uses_privileged_primitives(source: &str) -> bool {
         "read_document",
         "read_spreadsheet",
         "read_json_file",
+        "read_json",
         "write_json",
         "write_markdown",
         "write_spreadsheet",
@@ -335,5 +336,15 @@ mod tests {
             .is_ok());
         assert!(authority.allows_profile("profile_1"));
         assert!(!authority.allows_profile("profile_2"));
+    }
+
+    #[test]
+    fn read_json_alias_is_classified_as_privileged() {
+        assert!(script_uses_privileged_primitives(
+            r#"read_json("data.json")"#
+        ));
+        assert!(!script_uses_privileged_primitives(
+            r#"let value = text_trim(raw); value"#
+        ));
     }
 }

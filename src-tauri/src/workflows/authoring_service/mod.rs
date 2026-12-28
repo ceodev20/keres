@@ -185,14 +185,14 @@ impl WorkflowAuthoring {
         if !ctx.is_mcp {
             return Ok(());
         }
-        if draft.owner.kind == "mcp"
-            && draft.owner.connection_id.as_deref() != ctx.connection_id.as_deref()
-        {
+        let owned_by_this_connection = draft.owner.kind == "mcp"
+            && draft.owner.connection_id.as_deref() == ctx.connection_id.as_deref();
+        if !owned_by_this_connection {
             return Err(KeresError::new(
                 "DRAFT_CONFLICT",
                 ErrorCategory::Agent,
                 format!(
-                    "draft '{}' belongs to another MCP connection; open it in the UI or create your own draft",
+                    "draft '{}' is owned by another connection or the UI; create your own draft with workflow_draft_open or workflow_draft_begin",
                     draft.draft_id
                 ),
             ));
@@ -236,25 +236,26 @@ impl WorkflowAuthoring {
         })
     }
 
-    fn idem_key(&self, key: &str, ctx: &CallCtx) -> String {
+    fn idem_key(&self, method: &str, key: &str, ctx: &CallCtx) -> String {
         format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             self.workspace_id,
             ctx.connection_id.as_deref().unwrap_or("ui"),
+            method,
             key
         )
     }
 
-    fn idempotent_lookup(&self, key: &str, ctx: &CallCtx) -> Option<Value> {
-        let key = self.idem_key(key, ctx);
+    fn idempotent_lookup(&self, method: &str, key: &str, ctx: &CallCtx) -> Option<Value> {
+        let key = self.idem_key(method, key, ctx);
         let state = self.state.lock().ok()?;
         let (at, value) = state.idempotency.get(&key)?;
         let now = crate::runtime::model::now_millis();
         (now.saturating_sub(*at) < 10 * 60 * 1000).then(|| value.clone())
     }
 
-    fn idempotent_store(&self, key: &str, ctx: &CallCtx, value: &Value) {
-        let key = self.idem_key(key, ctx);
+    fn idempotent_store(&self, method: &str, key: &str, ctx: &CallCtx, value: &Value) {
+        let key = self.idem_key(method, key, ctx);
         if let Ok(mut state) = self.state.lock() {
             let now = crate::runtime::model::now_millis();
             state
@@ -273,18 +274,21 @@ impl WorkflowAuthoring {
             .filter(|key| !key.is_empty())
             .map(str::to_string);
         let is_mutating = is_mutating_method(method);
-        if let Some(key) = idem.as_deref() {
-            if let Some(cached) = self.idempotent_lookup(key, &ctx) {
-                return Ok(cached);
-            }
-        }
         if method_requires_authoring(method) {
             self.require_grant_if_mcp(&ctx)?;
+        }
+        if let Some(key) = idem.as_deref() {
+            if let Some(mut cached) = self.idempotent_lookup(method, key, &ctx) {
+                if let Some(object) = cached.as_object_mut() {
+                    object.insert("idempotentReplay".to_string(), Value::Bool(true));
+                }
+                return Ok(cached);
+            }
         }
         let result = self.dispatch_inner(method, args, &ctx)?;
         if is_mutating {
             if let Some(key) = idem.as_deref() {
-                self.idempotent_store(key, &ctx, &result);
+                self.idempotent_store(method, key, &ctx, &result);
             }
         }
         Ok(result)
@@ -807,8 +811,7 @@ impl WorkflowAuthoring {
             .values()
             .filter(|draft| {
                 !ctx.is_mcp
-                    || draft.owner.kind == "ui"
-                    || draft.owner.connection_id == ctx.connection_id
+                    || (draft.owner.kind == "mcp" && draft.owner.connection_id == ctx.connection_id)
             })
             .collect();
         Ok(json!({ "drafts": drafts }))
@@ -821,33 +824,70 @@ impl WorkflowAuthoring {
         expected_revision: Option<u64>,
         change: impl FnOnce(&mut WorkflowDraft) -> Result<(), KeresError>,
     ) -> Result<WorkflowDraft, KeresError> {
+        self.update_draft_core(draft_id, ctx, expected_revision, false, change)
+    }
+
+    pub(crate) fn update_draft_steps_inner(
+        &self,
+        draft_id: &str,
+        ctx: &CallCtx,
+        expected_revision: Option<u64>,
+        change: impl FnOnce(&mut WorkflowDraft) -> Result<(), KeresError>,
+    ) -> Result<WorkflowDraft, KeresError> {
+        self.update_draft_core(draft_id, ctx, expected_revision, true, change)
+    }
+
+    fn update_draft_core(
+        &self,
+        draft_id: &str,
+        ctx: &CallCtx,
+        expected_revision: Option<u64>,
+        record_undo: bool,
+        change: impl FnOnce(&mut WorkflowDraft) -> Result<(), KeresError>,
+    ) -> Result<WorkflowDraft, KeresError> {
         let mut state = self.state.lock().map_err(|_| lock_error())?;
-        let draft = state.drafts.get_mut(draft_id).ok_or_else(|| {
+        let before = state.drafts.get(draft_id).cloned().ok_or_else(|| {
             KeresError::new(
                 "WORKFLOW_DRAFT_NOT_FOUND",
                 ErrorCategory::Agent,
                 format!("workflow draft '{draft_id}' was not found"),
             )
         })?;
-        self.check_draft_owner(ctx, draft)?;
-        if let Some(expected) = expected_revision {
-            if draft.revision != expected {
-                return Err(KeresError::new(
-                    "DRAFT_CONFLICT",
-                    ErrorCategory::Agent,
-                    format!(
-                        "draft revision is {}, expected {expected}; re-read the draft before editing",
-                        draft.revision
-                    ),
-                ));
+        let (next, previous_steps) = {
+            let draft = state.drafts.get_mut(draft_id).ok_or_else(|| lock_error())?;
+            self.check_draft_owner(ctx, draft)?;
+            if let Some(expected) = expected_revision {
+                if draft.revision != expected {
+                    return Err(KeresError::new(
+                        "DRAFT_CONFLICT",
+                        ErrorCategory::Agent,
+                        format!(
+                            "draft revision is {}, expected {expected}; re-read the draft before editing",
+                            draft.revision
+                        ),
+                    ));
+                }
+            }
+            let previous_steps = record_undo.then(|| draft.steps.clone());
+            change(draft)?;
+            draft.revision = draft.revision.saturating_add(1);
+            draft.updated_at_ms = crate::runtime::model::now_millis();
+            (draft.clone(), previous_steps)
+        };
+        if let Err(error) = self.persist_draft(&next) {
+            if let Some(slot) = state.drafts.get_mut(draft_id) {
+                *slot = before;
+            }
+            return Err(error);
+        }
+        if let Some(previous) = previous_steps {
+            let history = state.undo.entry(draft_id.to_string()).or_default();
+            history.push(previous);
+            if history.len() > 20 {
+                history.remove(0);
             }
         }
-        change(draft)?;
-        draft.revision = draft.revision.saturating_add(1);
-        draft.updated_at_ms = crate::runtime::model::now_millis();
-        let next = draft.clone();
         drop(state);
-        self.persist_draft(&next)?;
         self.emit_draft("updated", &next);
         Ok(next)
     }
@@ -1277,26 +1317,18 @@ impl WorkflowAuthoring {
             .unwrap_or(draft.steps.len())
             .min(draft.steps.len()) as u32
             + 1;
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
+        let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             if draft.steps.len() >= MAX_DRAFT_STEPS {
                 return Err(invalid(format!(
                     "a workflow draft supports at most {MAX_DRAFT_STEPS} steps"
                 )));
             }
-            let previous = draft.steps.clone();
             let position = insert_at
                 .unwrap_or(draft.steps.len())
                 .min(draft.steps.len());
             draft.steps.insert(position, step.clone());
             normalize_step_seqs(&mut draft.steps);
             draft.add_mode("compose");
-            if let Ok(mut state) = self.state.lock() {
-                let history = state.undo.entry(draft_id.clone()).or_default();
-                history.push(previous);
-                if history.len() > 20 {
-                    history.remove(0);
-                }
-            }
             Ok(())
         })?;
         Ok(json!({ "draft": saved, "proof": proof, "seq": target_seq }))
@@ -1352,7 +1384,7 @@ impl WorkflowAuthoring {
             &vars,
             allow_ai,
         )?;
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
+        let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             let Some(index) = draft
                 .steps
                 .iter()
@@ -1360,16 +1392,8 @@ impl WorkflowAuthoring {
             else {
                 return Err(invalid(format!("step {seq} was not found")));
             };
-            let previous = draft.steps.clone();
             draft.steps[index] = step.clone();
             normalize_step_seqs(&mut draft.steps);
-            if let Ok(mut state) = self.state.lock() {
-                let history = state.undo.entry(draft_id.clone()).or_default();
-                history.push(previous);
-                if history.len() > 20 {
-                    history.remove(0);
-                }
-            }
             Ok(())
         })?;
         Ok(json!({ "draft": saved, "proof": proof, "seq": seq }))
@@ -1382,21 +1406,13 @@ impl WorkflowAuthoring {
             .get("seq")
             .and_then(Value::as_u64)
             .ok_or_else(|| invalid("seq is required"))? as u32;
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
-            let previous = draft.steps.clone();
+        let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             let before = draft.steps.len();
             draft.steps.retain(|step| step.seq != seq);
             if draft.steps.len() == before {
                 return Err(invalid(format!("step {seq} was not found")));
             }
             normalize_step_seqs(&mut draft.steps);
-            if let Ok(mut state) = self.state.lock() {
-                let history = state.undo.entry(draft_id.clone()).or_default();
-                history.push(previous);
-                if history.len() > 20 {
-                    history.remove(0);
-                }
-            }
             Ok(())
         })?;
         Ok(json!({ "draft": saved, "removed": seq }))
@@ -1413,23 +1429,15 @@ impl WorkflowAuthoring {
             .get("toIndex")
             .and_then(Value::as_u64)
             .ok_or_else(|| invalid("toIndex is required"))? as usize;
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
+        let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             let Some(index) = draft.steps.iter().position(|step| step.seq == seq) else {
                 return Err(invalid(format!("step {seq} was not found")));
             };
-            let previous = draft.steps.clone();
             let mut step = draft.steps.remove(index);
             let target = to_index.min(draft.steps.len());
             step.seq = 0;
             draft.steps.insert(target, step);
             normalize_step_seqs(&mut draft.steps);
-            if let Ok(mut state) = self.state.lock() {
-                let history = state.undo.entry(draft_id.clone()).or_default();
-                history.push(previous);
-                if history.len() > 20 {
-                    history.remove(0);
-                }
-            }
             Ok(())
         })?;
         Ok(json!({ "draft": saved }))
@@ -1459,7 +1467,6 @@ impl WorkflowAuthoring {
         let draft = self.find_draft(&draft_id)?;
         self.check_draft_owner(ctx, &draft)?;
         let mut work = draft.clone();
-        let previous = draft.steps.clone();
         let mut proofs = Vec::new();
         for (index, op) in ops.iter().enumerate() {
             let kind = op.get("op").and_then(Value::as_str).unwrap_or("");
@@ -1565,16 +1572,9 @@ impl WorkflowAuthoring {
                 "a workflow draft supports at most {MAX_DRAFT_STEPS} steps"
             )));
         }
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
+        let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             draft.steps = work.steps.clone();
             normalize_step_seqs(&mut draft.steps);
-            if let Ok(mut state) = self.state.lock() {
-                let history = state.undo.entry(draft_id.clone()).or_default();
-                history.push(previous);
-                if history.len() > 20 {
-                    history.remove(0);
-                }
-            }
             Ok(())
         })?;
         Ok(json!({ "draft": saved, "proofs": proofs }))
@@ -1591,10 +1591,23 @@ impl WorkflowAuthoring {
                 .and_then(|history| history.pop())
                 .ok_or_else(|| invalid("there is no draft edit to undo"))?
         };
-        let saved = self.update_draft_inner(&draft_id, ctx, expected, |draft| {
+        let restore = previous.clone();
+        let saved = match self.update_draft_inner(&draft_id, ctx, expected, |draft| {
             draft.steps = previous;
             Ok(())
-        })?;
+        }) {
+            Ok(saved) => saved,
+            Err(error) => {
+                if let Ok(mut state) = self.state.lock() {
+                    state
+                        .undo
+                        .entry(draft_id.clone())
+                        .or_default()
+                        .push(restore);
+                }
+                return Err(error);
+            }
+        };
         Ok(json!({ "draft": saved }))
     }
 

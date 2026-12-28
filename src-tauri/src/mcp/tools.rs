@@ -2425,7 +2425,7 @@ mod tests {
         assert!(!detail_text.contains("s3cret"));
         let missing = handle_workflow_get(&ctx, json!({ "recordingId": "hrec_nope" }))
             .expect_err("unknown id");
-        assert_eq!(missing.code, error_codes::INTERNAL_ERROR);
+        assert_eq!(missing.code, error_codes::RESOURCE_NOT_FOUND);
         assert_eq!(
             missing.data.as_ref().expect("structured error")["code"],
             "HUMAN_RECORDING_NOT_FOUND"

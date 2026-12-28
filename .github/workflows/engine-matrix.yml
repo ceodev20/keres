@@ -1,0 +1,101 @@
+name: Cross-engine live contract
+
+# Every real Keres browser test is defined once and run on Chromium, Gecko,
+# and Camoufox. PRs run the fast contract per engine; the nightly run also
+# exercises the longer smoke/soak suites.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  engine-contract:
+    name: Engine contract (${{ matrix.engine }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, gecko, camoufox]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: |
+          rustc --version
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install dependencies
+        run: npm ci
+      - name: Resolve engine binary
+        shell: pwsh
+        run: |
+          if ("${{ matrix.engine }}" -eq "chromium") {
+            $candidates = @(
+              "C:\Program Files\Google\Chrome\Application\chrome.exe",
+              "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+            )
+            $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $exe) { throw "No Chromium browser found on the runner" }
+            "KERES_CHROMIUM_PATH=$exe" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+            "KERES_CHROMIUM_VERSION=$(& $exe --version)" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          } elseif ("${{ matrix.engine }}" -eq "gecko") {
+            $candidates = @(
+              "C:\Program Files\Mozilla Firefox\firefox.exe",
+              "C:\Program Files (x86)\Mozilla Firefox\firefox.exe"
+            )
+            $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $exe) { throw "No Firefox binary found on the runner" }
+            "KERES_GECKO_PATH=$exe" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          } else {
+            $root = Join-Path $env:RUNNER_TEMP "camoufox"
+            New-Item -ItemType Directory -Force -Path $root | Out-Null
+            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/daijro/camoufox/releases/latest" -Headers @{ "User-Agent" = "keres-engine-ci" }
+            $asset = $release.assets | Where-Object { $_.name -like "*win.x86_64*.zip" } | Select-Object -First 1
+            if (-not $asset) { throw "No Camoufox win.x86_64 zip asset in release $($release.tag_name)" }
+            $zip = Join-Path $root $asset.name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers @{ "User-Agent" = "keres-engine-ci" }
+            if ($asset.digest -and $asset.digest.StartsWith("sha256:")) {
+              $expected = $asset.digest.Substring(7).ToLowerInvariant()
+              $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+              if ($actual -ne $expected) { throw "Camoufox digest mismatch" }
+            }
+            $extract = Join-Path $root "extract"
+            Expand-Archive -LiteralPath $zip -DestinationPath $extract -Force
+            $exe = Get-ChildItem -Path $extract -Recurse -Filter "camoufox.exe" | Select-Object -First 1
+            if (-not $exe) { throw "camoufox.exe not found after extracting $($asset.name)" }
+            "KERES_CAMOUFOX_PATH=$($exe.FullName)" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+          }
+      - name: Compatibility lab contract
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          KERES_TEST_LAB: "1"
+          KERES_TEST_LAB_ENGINES: ${{ matrix.engine }}
+          KERES_LIVE_SMOKE: "1"
+          KERES_TEST_TASK_LIVE: "1"
+          KERES_SMOKE_ENGINE: ${{ matrix.engine }}
+        run: |
+          cargo test lab::live::lab_matrix_runs_against_real_engines_when_enabled -- --nocapture --test-threads=1
+          cargo test human::live_smoke::live_record_replay_contract -- --ignored --nocapture --test-threads=1
+      - name: Upload engine report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-report-${{ matrix.engine }}
+          path: |
+            ${{ runner.temp }}/keres-lab-report.json
+            ${{ runner.temp }}/keres-lab-report.md
+          if-no-files-found: ignore

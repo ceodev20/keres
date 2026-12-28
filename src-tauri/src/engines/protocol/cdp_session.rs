@@ -69,22 +69,6 @@ impl CdpSession {
             &info.web_socket_debugger_url,
             "cdp",
         ))?;
-        if let Some(downloads) = crate::engines::common::browser_downloads::ensure_downloads_dir()
-            .ok()
-            .flatten()
-        {
-            let path = downloads.display().to_string();
-            if let Err(error) = client.command(
-                "Browser.setDownloadBehavior",
-                serde_json::json!({
-                    "behavior": "allow",
-                    "downloadPath": path,
-                    "eventsEnabled": true
-                }),
-            ) {
-                log::warn!("browser download folder was not applied: {}", error.message);
-            }
-        }
         let session = Self {
             client,
             targets: Mutex::new(HashMap::new()),

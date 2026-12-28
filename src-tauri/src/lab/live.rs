@@ -47,9 +47,10 @@ fn lab_matrix_runs_against_real_engines_when_enabled() {
         json_path.display(),
         markdown_path.display()
     );
-    if skipped > 0 {
-        eprintln!("[lab] {skipped} cell(s) skipped: no runtime resolvable");
-    }
+    assert_eq!(
+        skipped, 0,
+        "lab skipped {skipped} requested engine cell(s); every requested engine must run (set KERES_TEST_LAB_ENGINES explicitly for a single-engine job)"
+    );
 
     // The gate must exist and must not be blocked.
     assert_ne!(

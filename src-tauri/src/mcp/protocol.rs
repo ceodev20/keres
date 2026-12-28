@@ -68,6 +68,10 @@ pub mod error_codes {
     #[allow(dead_code)]
     pub const APPROVAL_REQUIRED: i64 = -32003;
     pub const SERVER_BUSY: i64 = -32004;
+    pub const RESOURCE_NOT_FOUND: i64 = -32005;
+    pub const CONFLICT: i64 = -32006;
+    pub const INVALID_STATE: i64 = -32007;
+    pub const CANCELLED: i64 = -32008;
 }
 
 #[derive(Debug, Clone, Serialize)]

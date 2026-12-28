@@ -41,47 +41,115 @@ pub struct ToolError {
 
 impl ToolError {
     pub fn invalid_params(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
             code: error_codes::INVALID_PARAMS,
-            message: message.into(),
-            data: None,
+            message: message.clone(),
+            data: Some(serde_json::json!({
+                "code": "INVALID_ARGUMENT",
+                "category": "Mcp",
+                "message": message,
+                "recoverable": true,
+                "suggestedAction": "Check the tool input schema and required field types, then retry."
+            })),
         }
     }
 
     /// Maps a Keres error raised before/during dispatch onto the stable MCP
     /// extension codes (docs/protocols/MCP.md §13).
     pub fn from_keres(error: &KeresError) -> Self {
-        let code = classify(error);
+        let code = classify(&error.code);
+        let mut data = serde_json::to_value(error.to_dto()).unwrap_or_default();
+        if let Some(object) = data.as_object_mut() {
+            object.insert(
+                "suggestedAction".to_string(),
+                Value::String(suggested_action(&error.code).to_string()),
+            );
+        }
         Self {
             code,
             message: error.message.clone(),
-            data: Some(serde_json::to_value(error.to_dto()).unwrap_or_default()),
+            data: Some(data),
         }
     }
 
     /// Wraps an operation-level failure reported by the Automation API while
     /// preserving its structured Keres error for the agent.
     pub fn from_dto(dto: &KeresErrorDto) -> Self {
+        let code = classify(&dto.code);
+        let mut data = serde_json::to_value(dto).unwrap_or_default();
+        if let Some(object) = data.as_object_mut() {
+            object.insert(
+                "suggestedAction".to_string(),
+                Value::String(suggested_action(&dto.code).to_string()),
+            );
+        }
         Self {
-            code: error_codes::INTERNAL_ERROR,
+            code,
             message: dto.message.clone(),
-            data: Some(serde_json::to_value(dto).unwrap_or_default()),
+            data: Some(data),
         }
     }
 }
 
-fn classify(error: &KeresError) -> i64 {
-    match error.code {
-        "APPROVAL_REQUIRED" => error_codes::APPROVAL_REQUIRED,
+fn classify(code: &str) -> i64 {
+    if code == "APPROVAL_REQUIRED" {
+        return error_codes::APPROVAL_REQUIRED;
+    }
+    if matches!(
+        code,
         "CAPABILITY_UNSUPPORTED"
-        | "ENGINE_FEATURE_UNSUPPORTED"
-        | "ENGINE_PROTOCOL_UNSUPPORTED"
-        | "ENGINE_VARIANT_UNAVAILABLE" => error_codes::CAPABILITY_UNSUPPORTED,
-        "PERMISSION_DENIED"
-        | "MCP_PERMISSION_DENIED"
-        | "AUTOMATION_PERMISSION_DENIED"
-        | "SESSION_PERMISSION_DENIED" => error_codes::PERMISSION_DENIED,
-        _ => error_codes::INTERNAL_ERROR,
+            | "ENGINE_FEATURE_UNSUPPORTED"
+            | "ENGINE_PROTOCOL_UNSUPPORTED"
+            | "ENGINE_VARIANT_UNAVAILABLE"
+            | "AUTOMATION_CAPABILITY_UNSUPPORTED"
+    ) {
+        return error_codes::CAPABILITY_UNSUPPORTED;
+    }
+    if code.contains("PERMISSION_DENIED") {
+        return error_codes::PERMISSION_DENIED;
+    }
+    if code.contains("CANCELLED") || code.contains("CANCELED") {
+        return error_codes::CANCELLED;
+    }
+    if code.ends_with("_NOT_FOUND") || code == "NOT_FOUND" {
+        return error_codes::RESOURCE_NOT_FOUND;
+    }
+    if code.contains("CONFLICT") || code.contains("ALREADY_") {
+        return error_codes::CONFLICT;
+    }
+    if code.contains("STATE_INVALID") || code.ends_with("_NOT_READY") {
+        return error_codes::INVALID_STATE;
+    }
+    if matches!(
+        code,
+        "IPC_INVALID_ARGUMENT" | "INVALID_ARGUMENT" | "INVALID_PARAMS" | "INVALID_WORKFLOW"
+    ) || code.starts_with("INVALID_")
+        || code.ends_with("_INVALID")
+        || code.ends_with("_VALIDATION_FAILED")
+    {
+        return error_codes::INVALID_PARAMS;
+    }
+    error_codes::INTERNAL_ERROR
+}
+
+fn suggested_action(code: &str) -> &'static str {
+    if code.ends_with("_NOT_FOUND") {
+        "Verify the id with the matching list/get tool; the resource may have been deleted or belongs to another workspace."
+    } else if code.contains("PERMISSION_DENIED") {
+        "Check the MCP access preset, workflow-authoring grant, and allowed profiles."
+    } else if code.contains("CAPABILITY_UNSUPPORTED") {
+        "This engine does not support the capability; check browser_capabilities or use a supported engine."
+    } else if code.contains("CONFLICT") {
+        "Re-read the latest resource/revision and retry with the current expectedRevision or idempotencyKey."
+    } else if code.contains("STATE_INVALID") || code.contains("NOT_READY") {
+        "Refresh the resource status and move it to the required state before retrying."
+    } else if code.contains("CANCELLED") || code.contains("CANCELED") {
+        "The operation was cancelled; start a new run or resume when ready."
+    } else if code.contains("INVALID") || code.contains("VALIDATION") {
+        "Read the tool/step schema, correct the failing field or step, and retry."
+    } else {
+        "Inspect the structured error data and system_logs for details, then retry if recoverable."
     }
 }
 

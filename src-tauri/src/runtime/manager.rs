@@ -64,9 +64,8 @@ impl RuntimeManager {
         }
     }
 
-    /// Sets the one workspace Downloads folder used by every engine.
+    /// Sets this workspace runtime manager's Downloads folder for new runtimes.
     pub fn set_downloads_dir(&self, dir: std::path::PathBuf) {
-        crate::engines::common::browser_downloads::set_downloads_dir(dir.clone());
         if let Ok(mut slot) = self.downloads_dir.write() {
             *slot = Some(dir);
         }

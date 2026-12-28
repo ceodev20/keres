@@ -175,7 +175,7 @@ impl WatchManager {
         };
         for entry in entries {
             let mut runtime = entry.lock().expect("watch runtime lock");
-            self.stop_runtime(&mut runtime);
+            self.stop_runtime(&mut runtime, true);
         }
         let prepared: Vec<TargetHandle> = {
             let mut map = self.prepared.lock().expect("watch prepared lock");
@@ -212,18 +212,13 @@ impl WatchManager {
                 let _ = self.store.delete(&state.task_id);
                 continue;
             };
-            let running = self
-                .profiles
-                .get(&watch.profile_id)
-                .ok()
-                .and_then(|profile| profile.runtime_id)
-                .is_some();
-            if running && self.arm(&state.task_id).is_ok() {
+            if self.arm(&state.task_id).is_ok() {
                 continue;
             }
             let mut next = state.clone();
             next.phase = WatchPhase::NeedsAttention;
-            next.last_error = "Keres restarted. Start watching again to reconnect.".to_string();
+            next.armed = true;
+            next.last_error = "Keres restarted, but the watched page could not reconnect yet; call watch_arm to retry.".to_string();
             next.updated_at_ms = crate::runtime::model::now_millis();
             let _ = self.store.save(&next);
         }
@@ -266,13 +261,26 @@ impl WatchManager {
             }
             _ => {}
         }
-        if self
-            .runtimes
-            .lock()
-            .expect("watch runtimes lock")
-            .contains_key(task_id)
-        {
-            return self.status(task_id);
+        let retry_runtime = {
+            let mut map = self.runtimes.lock().expect("watch runtimes lock");
+            match map.get(task_id) {
+                Some(existing) => {
+                    let phase = existing.lock().expect("watch runtime lock").state.phase;
+                    if phase != WatchPhase::NeedsAttention {
+                        return self.status(task_id);
+                    }
+                    map.remove(task_id)
+                }
+                None => None,
+            }
+        };
+        if let Some(existing) = retry_runtime {
+            if let Ok(mut runtime) = existing.lock() {
+                self.close_handle(&runtime.handle);
+                runtime.state.session_id.clear();
+                runtime.state.page_id.clear();
+                runtime.state.last_error.clear();
+            }
         }
         let preview = self
             .previews
@@ -309,7 +317,11 @@ impl WatchManager {
             .unwrap_or(0);
         let now = crate::runtime::model::now_millis();
         let mut state = WatchState::new(task_id, &watch);
-        state.phase = WatchPhase::Armed;
+        state.phase = if snapshot_ready {
+            WatchPhase::Armed
+        } else {
+            WatchPhase::Arming
+        };
         state.armed = true;
         state.session_id = handle.session_id.clone();
         state.page_id = handle.page_id.clone();
@@ -525,17 +537,26 @@ impl WatchManager {
     }
 
     pub fn test(&self, task_id: &str) -> Result<WatchEventResult, KeresError> {
-        let runtime = self
-            .runtime(task_id)
-            .ok_or_else(|| KeresError::task_state_invalid("not armed", "armed"))?;
-        let runtime = runtime.lock().expect("watch runtime lock");
-        let script = supervisor::test_script(task_id, runtime.primary());
-        self.evaluate_watch(&runtime.handle, runtime.primary(), &script)?;
-        let events = self.drain_events(&runtime.handle, runtime.primary())?;
-        let event = events
-            .into_iter()
-            .next()
-            .ok_or_else(|| KeresError::internal("the watch test produced no event"))?;
+        let task = self.tasks.get(task_id)?;
+        let watch =
+            task.watches.first().cloned().ok_or_else(|| {
+                KeresError::task_invalid("this task has no live watch configured")
+            })?;
+        let now = crate::runtime::model::now_millis();
+        let event = WatchEvent {
+            watcher_id: watcher_id_for(task_id, &watch),
+            event: watch.event,
+            key: format!("test_{now}"),
+            text: "Keres watch test".to_string(),
+            match_group: "test".to_string(),
+            href: String::new(),
+            url: watch.page_url.clone(),
+            title: task.name.clone(),
+            ts_ms: now,
+            fields: HashMap::new(),
+            page_fields: HashMap::new(),
+        }
+        .sanitized();
         Ok(WatchEventResult {
             event,
             queued: false,
@@ -2096,7 +2117,7 @@ impl WatchManager {
         })
     }
 
-    fn stop_runtime(&self, runtime: &mut WatchRuntime) {
+    fn stop_runtime(&self, runtime: &mut WatchRuntime, preserve_intent: bool) {
         self.evaluate(
             &runtime.handle.session_id,
             &runtime.handle.page_id,
@@ -2105,10 +2126,16 @@ impl WatchManager {
         .ok();
         self.close_handle(&runtime.handle);
         runtime.state.phase = WatchPhase::Stopped;
-        runtime.state.armed = false;
-        runtime.state.paused = false;
+        if !preserve_intent {
+            runtime.state.armed = false;
+            runtime.state.paused = false;
+        }
         runtime.state.session_id.clear();
         runtime.state.page_id.clear();
+        if preserve_intent && runtime.state.armed {
+            runtime.state.last_error =
+                "Keres is shutting down; the watch will reconnect on restart.".to_string();
+        }
         runtime.state.updated_at_ms = crate::runtime::model::now_millis();
         let _ = self.store.save(&runtime.state);
     }

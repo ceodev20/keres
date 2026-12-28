@@ -1006,7 +1006,7 @@ mod tests {
         let _ = _block_tx.send(());
         match worker.join().expect("worker joined") {
             MessageOutcome::Respond { body, .. } => {
-                assert_eq!(response_code(&body), error_codes::INTERNAL_ERROR);
+                assert_eq!(response_code(&body), error_codes::CANCELLED);
                 assert_eq!(body["error"]["data"]["code"], "ACTION_CANCELLED");
             }
             other => panic!("expected respond, got {other:?}"),
@@ -1230,7 +1230,7 @@ mod tests {
                 "arguments": { "recordingId": "hrec_nope" }
             }),
         );
-        assert_eq!(response["error"]["code"], error_codes::INTERNAL_ERROR);
+        assert_eq!(response["error"]["code"], error_codes::RESOURCE_NOT_FOUND);
         assert_eq!(
             response["error"]["data"]["code"],
             "HUMAN_RECORDING_NOT_FOUND"
