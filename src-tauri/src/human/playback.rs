@@ -11072,6 +11072,7 @@ pub fn playback_recording_with_ai(
             HumanStepKind::App => {
                 // Explicit App node (ADR-074): deterministic connector call,
                 let seq = step.seq;
+                let clipboard = clipboard_for(Some(options));
                 // no model. Inputs are mapped in `meta.arguments` and resolved
                 // against live variables. The existing connector dispatcher
                 // enforces connection, entitlement, scope, and destructive
@@ -11079,7 +11080,7 @@ pub fn playback_recording_with_ai(
                 let slug = step
                     .meta
                     .get("toolSlug")
-                    .map(|raw| substitute_vars(raw, &vars, clipboard_text.as_deref()))
+                    .map(|raw| substitute_vars(raw, &vars, clipboard.as_deref()))
                     .unwrap_or_default();
                 if slug.trim().is_empty() {
                     failed_step = Some(seq);
@@ -11091,7 +11092,7 @@ pub fn playback_recording_with_ai(
                     .get("arguments")
                     .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                     .unwrap_or_else(|| serde_json::json!({}));
-                let args = substitute_json_vars(&args, &vars, clipboard_text.as_deref());
+                let args = substitute_json_vars(&args, &vars, clipboard.as_deref());
                 let mut payload = serde_json::json!({
                     "tool_slug": slug,
                     "arguments": args,
