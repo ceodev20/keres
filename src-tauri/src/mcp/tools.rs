@@ -2235,10 +2235,7 @@ mod tests {
         let ctx = ctx_for(&backend, &slot);
         let listed = handle_downloads(&ctx, json!({})).expect("list").content;
         let payload = serde_json::to_value(&listed).unwrap();
-        assert_eq!(
-            payload[0]["text"].as_str().unwrap().contains("invoice.pdf"),
-            true
-        );
+        assert!(payload[0]["text"].as_str().unwrap().contains("invoice.pdf"));
         assert!(!payload[0]["text"].as_str().unwrap().contains("receipt.pdf"));
         let waited = handle_wait_for_download(
             &ctx,
