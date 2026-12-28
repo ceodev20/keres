@@ -637,10 +637,15 @@ pub fn write_file(root: &Path, path: &str, content: &str) -> Result<Value, Keres
 }
 
 fn display_path(root: &Path, target: &Path) -> String {
-    target
-        .strip_prefix(root)
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| target.to_string_lossy().to_string())
+    if let Ok(relative) = target.strip_prefix(root) {
+        return relative.to_string_lossy().replace('\\', "/");
+    }
+    if let Ok(canonical_root) = root.canonicalize() {
+        if let Ok(relative) = target.strip_prefix(&canonical_root) {
+            return relative.to_string_lossy().replace('\\', "/");
+        }
+    }
+    target.to_string_lossy().to_string()
 }
 
 // --- tables ------------------------------------------------------------------

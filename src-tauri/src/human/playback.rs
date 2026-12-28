@@ -15617,7 +15617,7 @@ mod tests {
             ),
             false,
         );
-        assert_eq!(read, "hello files");
+        assert_eq!(read, "[text] hello files");
         // Delete obeys the step toggle, like service deletes.
         let refused = execute_recorder_file_tool(
             &storage,
