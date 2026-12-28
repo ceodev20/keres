@@ -262,6 +262,70 @@ pub(crate) fn parse_vars(value: Option<&Value>) -> HashMap<String, String> {
     vars
 }
 
+const STEP_TOP_LEVEL_FIELDS: &[&str] = &[
+    "seq",
+    "kind",
+    "label",
+    "selector",
+    "locator",
+    "tag",
+    "role",
+    "name",
+    "text",
+    "value",
+    "url",
+    "variable",
+    "attribute",
+    "key",
+    "condition",
+    "resilience",
+    "frameSelector",
+    "frame_selector",
+    "pageUrl",
+    "page_url",
+    "meta",
+    "transform",
+    "script",
+    "runRecording",
+    "run_recording",
+    "dynamic",
+    "alert",
+];
+
+/// Returns human-readable warnings for unknown top-level step fields. Unknown
+/// fields are still ignored by serde for compatibility, but clients get a
+/// precise list instead of silent data loss.
+pub(crate) fn step_field_warnings(value: &Value) -> Vec<String> {
+    let Some(object) = value.as_object() else {
+        return Vec::new();
+    };
+    let unknown: Vec<String> = object
+        .keys()
+        .filter(|key| !STEP_TOP_LEVEL_FIELDS.contains(&key.as_str()))
+        .map(|key| key.clone())
+        .collect();
+    if unknown.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "unknown step field(s) ignored: {}; known fields: {}",
+        unknown.join(", "),
+        STEP_TOP_LEVEL_FIELDS.join(", ")
+    )]
+}
+
+fn canonicalize_step_object(object: &mut serde_json::Map<String, Value>) {
+    for (from, to) in [
+        ("frame_selector", "frameSelector"),
+        ("page_url", "pageUrl"),
+        ("run_recording", "runRecording"),
+    ] {
+        if let Some(value) = object.remove(from) {
+            object.entry(to.to_string()).or_insert(value);
+        }
+    }
+}
+
 /// Parse a client step object. Server-owned proof metadata is stripped and
 /// the sequence number is assigned by the service.
 pub(crate) fn parse_step(value: Value) -> Result<HumanStep, KeresError> {
@@ -270,6 +334,7 @@ pub(crate) fn parse_step(value: Value) -> Result<HumanStep, KeresError> {
         .cloned()
         .ok_or_else(|| invalid("step must be an object"))?;
     object.entry("seq".to_string()).or_insert_with(|| json!(0));
+    canonicalize_step_object(&mut object);
     object
         .entry("meta".to_string())
         .or_insert_with(|| json!({}));

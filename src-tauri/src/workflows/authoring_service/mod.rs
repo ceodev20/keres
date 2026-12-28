@@ -311,9 +311,10 @@ impl WorkflowAuthoring {
             "workflow_delete" => self.delete_workflow(args),
             "workflow_diff" => self.diff_workflows(args),
             "workflow_plan" => self.start_plan(args, ctx),
-            "workflow_job_status" => self.job_status(args),
+            "workflow_job_status" | "operation_status" => self.job_status(args),
             "workflow_job_wait" => self.job_wait(args),
-            "workflow_job_cancel" => self.job_cancel(args),
+            "workflow_job_cancel" | "operation_cancel" => self.job_cancel(args),
+            "operation_result" => self.operation_result(args),
             "workflow_create" => self.create_workflow(args, ctx),
             "workflow_draft_begin" => self.draft_begin(args, ctx),
             "workflow_draft_open" => self.draft_open(args, ctx),
@@ -393,6 +394,9 @@ impl WorkflowAuthoring {
             },
             "draftSchemaVersion": DRAFT_SCHEMA_VERSION,
             "workflowSchemaVersion": crate::workflows::model::WORKFLOW_SCHEMA_VERSION,
+            "stepSchemaVersion": crate::workflows::step_schema::STEP_SCHEMA_VERSION,
+            "stepSchemaTool": "workflow_step_schema",
+            "scriptHelpTool": "script_help",
             "modes": ["plan", "capture", "saved", "compose", "import", "watch"],
             "proofLevels": ["captured_live", "live_verified", "dry_run_verified", "declared", "unverified"],
             "stepKinds": [
@@ -617,7 +621,7 @@ impl WorkflowAuthoring {
 
     fn job_cancel(&self, args: Value) -> Result<Value, KeresError> {
         let id = required_str(&args, "jobId")?;
-        let state = self.state.lock().map_err(|_| lock_error())?;
+        let mut state = self.state.lock().map_err(|_| lock_error())?;
         let job = state
             .jobs
             .get(id)
@@ -626,7 +630,29 @@ impl WorkflowAuthoring {
         if let Some(flag) = state.job_cancels.get(id) {
             flag.store(true, Ordering::SeqCst);
         }
-        Ok(json!({ "cancelled": true, "job": job }))
+        if job.status == "running" || job.status == "queued" {
+            if let Some(stored) = state.jobs.get_mut(id) {
+                stored.status = "cancelling".to_string();
+                stored.updated_at_ms = crate::runtime::model::now_millis();
+            }
+        }
+        Ok(json!({ "cancelled": true, "job": state.jobs.get(id) }))
+    }
+
+    fn operation_result(&self, args: Value) -> Result<Value, KeresError> {
+        let status = self.job_status(args)?;
+        let job = status.get("job").cloned().unwrap_or(Value::Null);
+        let state = job
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        Ok(json!({
+            "operationId": job.get("jobId").cloned().unwrap_or(Value::Null),
+            "status": state,
+            "result": job.get("result").cloned().unwrap_or(Value::Null),
+            "error": job.get("error").cloned().unwrap_or(Value::Null),
+            "job": job,
+        }))
     }
 
     // --- drafts ---------------------------------------------------------------
@@ -1275,11 +1301,12 @@ impl WorkflowAuthoring {
         let expected = args.get("expectedRevision").and_then(Value::as_u64);
         let draft = self.find_draft(&draft_id)?;
         self.check_draft_owner(ctx, &draft)?;
-        let mut step = parse_step(
-            args.get("step")
-                .cloned()
-                .ok_or_else(|| invalid("step is required"))?,
-        )?;
+        let step_value = args
+            .get("step")
+            .cloned()
+            .ok_or_else(|| invalid("step is required"))?;
+        let step_warnings = step_field_warnings(&step_value);
+        let mut step = parse_step(step_value)?;
         let verify_mode = args
             .get("verify")
             .and_then(Value::as_str)
@@ -1299,7 +1326,7 @@ impl WorkflowAuthoring {
             .map(str::to_string);
         let vars = parse_vars(args.get("variables"));
         self.check_authority_step(ctx, &draft, &step, allow_ai)?;
-        let proof = self.prove_step(
+        let mut proof = self.prove_step(
             &draft,
             &mut step,
             ctx,
@@ -1309,6 +1336,7 @@ impl WorkflowAuthoring {
             &vars,
             allow_ai,
         )?;
+        proof.warnings.extend(step_warnings);
         let insert_at = args
             .get("insertAt")
             .and_then(Value::as_u64)
@@ -1349,6 +1377,10 @@ impl WorkflowAuthoring {
             .find(|step| step.seq == seq)
             .cloned()
             .ok_or_else(|| invalid(format!("step {seq} was not found")))?;
+        let step_warnings = args
+            .get("step")
+            .map(step_field_warnings)
+            .unwrap_or_default();
         let mut step = if let Some(value) = args.get("step") {
             parse_step(value.clone())?
         } else {
@@ -1374,7 +1406,7 @@ impl WorkflowAuthoring {
             .map(str::to_string);
         let vars = parse_vars(args.get("variables"));
         self.check_authority_step(ctx, &draft, &step, allow_ai)?;
-        let proof = self.prove_step(
+        let mut proof = self.prove_step(
             &draft,
             &mut step,
             ctx,
@@ -1384,6 +1416,7 @@ impl WorkflowAuthoring {
             &vars,
             allow_ai,
         )?;
+        proof.warnings.extend(step_warnings);
         let saved = self.update_draft_steps_inner(&draft_id, ctx, expected, |draft| {
             let Some(index) = draft
                 .steps

@@ -58,6 +58,9 @@ authoring_handler!(h_workflow_create, "workflow_create");
 authoring_handler!(h_workflow_job_status, "workflow_job_status");
 authoring_handler!(h_workflow_job_wait, "workflow_job_wait");
 authoring_handler!(h_workflow_job_cancel, "workflow_job_cancel");
+authoring_handler!(h_operation_status, "operation_status");
+authoring_handler!(h_operation_result, "operation_result");
+authoring_handler!(h_operation_cancel, "operation_cancel");
 authoring_handler!(h_draft_list, "workflow_draft_list");
 authoring_handler!(h_draft_get, "workflow_draft_get");
 authoring_handler!(h_draft_begin, "workflow_draft_begin");
@@ -316,6 +319,27 @@ pub fn tools() -> Vec<ToolDef> {
             ToolTier::Standard,
             schema(json!({ "jobId": arg("Job id.") }), &["jobId"]),
             h_workflow_job_cancel,
+        ),
+        tool(
+            "operation_status",
+            "Read status/progress of a long-running Keres operation (jobId/operationId).",
+            ToolTier::Standard,
+            schema(json!({ "jobId": arg("Operation/job id.") }), &["jobId"]),
+            h_operation_status,
+        ),
+        tool(
+            "operation_result",
+            "Read result/error of a long-running Keres operation once terminal.",
+            ToolTier::Standard,
+            schema(json!({ "jobId": arg("Operation/job id.") }), &["jobId"]),
+            h_operation_result,
+        ),
+        tool(
+            "operation_cancel",
+            "Request cancellation of a long-running Keres operation by id.",
+            ToolTier::Standard,
+            schema(json!({ "jobId": arg("Operation/job id.") }), &["jobId"]),
+            h_operation_cancel,
         ),
         tool(
             "workflow_draft_list",
@@ -851,6 +875,7 @@ pub fn tool_requires_workflow_authoring(name: &str) -> bool {
             || name.starts_with("task_")
             || name.starts_with("watch_")
             || name.starts_with("workspace_file_")
+            || name.starts_with("operation_")
             || matches!(
                 name,
                 "workflow_revisions"

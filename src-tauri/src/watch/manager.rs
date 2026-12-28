@@ -208,10 +208,10 @@ impl WatchManager {
             let Ok(task) = self.tasks.get(&state.task_id) else {
                 continue;
             };
-            let Some(watch) = task.watches.first().cloned() else {
+            if task.watches.is_empty() {
                 let _ = self.store.delete(&state.task_id);
                 continue;
-            };
+            }
             if self.arm(&state.task_id).is_ok() {
                 continue;
             }
@@ -369,7 +369,7 @@ impl WatchManager {
             .remove(task_id);
         if let Some(runtime) = runtime {
             let mut runtime = runtime.lock().expect("watch runtime lock");
-            self.stop_runtime(&mut runtime);
+            self.stop_runtime(&mut runtime, false);
         }
         if let Some(handle) = self
             .prepared

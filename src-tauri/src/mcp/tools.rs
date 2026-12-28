@@ -1495,12 +1495,30 @@ fn handle_system_status(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallR
 
 fn handle_system_logs(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
     let args: SystemLogsArgs = parse_args(args)?;
-    let lines = args.lines.unwrap_or(100).clamp(1, 500);
-    let contains = args.contains.or(args.task_id).or(args.workflow_id);
-    let logs = ctx
+    let limit = args.lines.unwrap_or(100).clamp(1, 500);
+    let filters: Vec<String> = [args.contains, args.task_id, args.workflow_id]
+        .into_iter()
+        .flatten()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect();
+    let mut logs = ctx
         .backend
-        .system_logs(lines, contains.as_deref())
+        .system_logs(limit, filters.first().map(String::as_str))
         .map_err(ToolError::from)?;
+    if filters.len() > 1 {
+        if let Some(items) = logs.get_mut("lines").and_then(Value::as_array_mut) {
+            items.retain(|line| {
+                let text = line.as_str().unwrap_or_default().to_ascii_lowercase();
+                filters.iter().all(|filter| text.contains(filter))
+            });
+            let returned = items.len();
+            if let Some(object) = logs.as_object_mut() {
+                object.insert("returned".to_string(), json!(returned));
+                object.insert("filters".to_string(), json!(filters));
+            }
+        }
+    }
     Ok(ToolCallResult::structured(&logs))
 }
 
@@ -1511,15 +1529,21 @@ fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResu
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase);
+    let authoring_enabled = ctx.backend.workflow_authoring_enabled();
     let tools: Vec<Value> = crate::mcp::registry::tool_definitions()
         .into_iter()
         .filter(|definition| definition.tier <= crate::mcp::preset::max_tool_tier(ctx.preset))
+        .filter(|definition| {
+            authoring_enabled
+                || !crate::mcp::authoring_tools::tool_requires_workflow_authoring(definition.name)
+        })
         .filter(|definition| {
             topic
                 .as_deref()
                 .map(|topic| {
                     definition.name.to_ascii_lowercase().contains(topic)
                         || definition.description.to_ascii_lowercase().contains(topic)
+                        || definition.input_schema.to_string().to_ascii_lowercase().contains(topic)
                 })
                 .unwrap_or(true)
         })
@@ -1527,6 +1551,9 @@ fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResu
             json!({
                 "name": definition.name,
                 "description": definition.description,
+                "tier": format!("{:?}", definition.tier).to_ascii_lowercase(),
+                "requiresWorkflowAuthoring": crate::mcp::authoring_tools::tool_requires_workflow_authoring(definition.name),
+                "inputSchema": definition.input_schema,
             })
         })
         .collect();
@@ -1545,6 +1572,96 @@ fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResu
         "toolCount": tools.len(),
         "tools": tools,
     })))
+}
+
+fn handle_mcp_whoami(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
+    let status = ctx.backend.system_status().map_err(ToolError::from)?;
+    let authoring_enabled = ctx.backend.workflow_authoring_enabled();
+    let max_tier = crate::mcp::preset::max_tool_tier(ctx.preset);
+    let tool_count = crate::mcp::registry::tool_definitions()
+        .into_iter()
+        .filter(|definition| definition.tier <= max_tier)
+        .filter(|definition| {
+            authoring_enabled
+                || !crate::mcp::authoring_tools::tool_requires_workflow_authoring(definition.name)
+        })
+        .count();
+    Ok(ToolCallResult::structured(&json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocolVersion": crate::mcp::MCP_PROTOCOL_VERSION,
+        "connectionId": ctx.connection_id,
+        "clientLabel": ctx.client_label,
+        "preset": ctx.preset.as_str(),
+        "effectiveTier": format!("{max_tier:?}").to_ascii_lowercase(),
+        "workflowAuthoringEnabled": authoring_enabled,
+        "workspaceId": status.get("workspaceId").cloned().unwrap_or(Value::Null),
+        "account": status.get("account").cloned().unwrap_or(Value::Null),
+        "mcp": status.get("mcp").cloned().unwrap_or(Value::Null),
+        "toolCount": tool_count,
+        "stepSchemaVersion": crate::workflows::step_schema::STEP_SCHEMA_VERSION,
+        "workflowSchemaVersion": crate::workflows::WORKFLOW_SCHEMA_VERSION,
+        "scriptPrimitivesVersion": crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+        "status": status,
+    })))
+}
+
+fn handle_script_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let needle = query.map(str::to_ascii_lowercase);
+    let functions: Vec<&str> = crate::human::script::RESERVED_IDENTIFIERS
+        .iter()
+        .copied()
+        .filter(|name| {
+            needle
+                .as_deref()
+                .map(|needle| name.to_ascii_lowercase().contains(needle))
+                .unwrap_or(true)
+        })
+        .collect();
+    let guide = crate::human::script::SCRIPT_GENERATION_GUIDE;
+    let mut lines: Vec<&str> = if let Some(needle) = needle.as_deref() {
+        guide
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains(needle))
+            .collect()
+    } else {
+        guide.lines().collect()
+    };
+    let total_guide_lines = lines.len();
+    lines.truncate(240);
+    let excerpt: String = lines.join("\n").chars().take(18_000).collect();
+    let destination = ctx.preset.as_str();
+    Ok(ToolCallResult::structured(&json!({
+        "version": crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+        "reservedIdentifiers": crate::human::script::RESERVED_IDENTIFIERS.len(),
+        "functions": functions,
+        "functionCount": functions.len(),
+        "guideExcerpt": excerpt,
+        "guideLinesMatched": total_guide_lines,
+        "guideTruncated": total_guide_lines > 240 || excerpt.len() >= 18_000,
+        "notes": [
+            "Rhai scripts are dry-run proved before saving; use workflow_draft_verify or workflow_create for proof.",
+            "Scripts run with run variables in scope and return the final expression or declared variable map.",
+            "Privileged primitives (browser_, http_, file/network/media/integration helpers) require workflow authority allowPrivilegedScript true.",
+            "Do not log cookies, tokens, passwords, or page secrets."
+        ],
+        "authorityPreset": destination,
+        "workflowAuthoringEnabled": ctx.backend.workflow_authoring_enabled(),
+    })))
+}
+
+fn handle_workflow_step_schema(
+    _ctx: &ToolContext<'_>,
+    args: Value,
+) -> Result<ToolCallResult, ToolError> {
+    let kind = args.get("kind").and_then(Value::as_str);
+    Ok(ToolCallResult::structured(
+        &crate::workflows::step_schema::payload(kind),
+    ))
 }
 
 // --- schema helpers ----------------------------------------------------------
@@ -2135,13 +2252,40 @@ pub fn build_tools() -> Vec<ToolDef> {
         ),
         def(
             "system_help",
-            "List Keres MCP capabilities and how to do status, logs, tasks, workflows, watches, and files without keres-cli. Optional topic filter.",
+            "List Keres MCP capabilities with input schemas, tiers, grants and error guidance. Optional topic filter. Use instead of inspecting app files.",
             ToolTier::Safe,
             object_schema(
                 json!({ "topic": prop_string("Optional name/topic filter (e.g. task, watch, gmail, logs).") }),
                 &[]
             ),
             handle_system_help,
+        ),
+        def(
+            "mcp_whoami",
+            "Return the effective MCP context: connection id, client label, access preset/tier, workflow-authoring grant, workspace, account and contract versions. Read-only.",
+            ToolTier::Safe,
+            object_schema(json!({}), &[]),
+            handle_mcp_whoami,
+        ),
+        def(
+            "script_help",
+            "Searchable Rhai scripting reference: primitive names, generation guide excerpt, dry-run/proof and authority rules. Optional query filter.",
+            ToolTier::Safe,
+            object_schema(
+                json!({ "query": prop_string("Optional function/topic filter (e.g. read_json, browser_click, file, regex).") }),
+                &[]
+            ),
+            handle_script_help,
+        ),
+        def(
+            "workflow_step_schema",
+            "Machine-readable JSON Schema for workflow steps. Call without kind for all kinds; pass kind (canonical or alias) for one schema. Includes required fields, enums, aliases, templates and examples.",
+            ToolTier::Safe,
+            object_schema(
+                json!({ "kind": prop_string("Optional step kind or alias (e.g. click, loopEnd, notify).") }),
+                &[]
+            ),
+            handle_workflow_step_schema,
         ),
         def(
             "browser_upload",
@@ -2471,6 +2615,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 128);
+        assert_eq!(tiers.len(), 134);
     }
 }

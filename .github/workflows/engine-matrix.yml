@@ -62,7 +62,7 @@ jobs:
           } else {
             $root = Join-Path $env:RUNNER_TEMP "camoufox"
             New-Item -ItemType Directory -Force -Path $root | Out-Null
-            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/daijro/camoufox/releases/latest" -Headers @{ "User-Agent" = "keres-engine-ci" }
+            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/daijro/camoufox/releases/tags/v152.0.4-beta.28" -Headers @{ "User-Agent" = "keres-engine-ci" }
             $asset = $release.assets | Where-Object { $_.name -like "*win.x86_64*.zip" } | Select-Object -First 1
             if (-not $asset) { throw "No Camoufox win.x86_64 zip asset in release $($release.tag_name)" }
             $zip = Join-Path $root $asset.name

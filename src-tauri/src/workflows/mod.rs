@@ -13,6 +13,7 @@ pub mod convert;
 pub mod migrate;
 pub mod model;
 pub mod recon;
+pub mod step_schema;
 pub mod store;
 
 #[allow(unused_imports)]

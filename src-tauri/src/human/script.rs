@@ -4986,7 +4986,7 @@ pub fn strip_fences(raw: &str) -> String {
 /// Used to tell "the model invented a variable" apart from "the model used
 /// the language". Anything outside this list and outside the caller's scope
 /// is a name that will fail at runtime.
-const RESERVED_IDENTIFIERS: &[&str] = &[
+pub const RESERVED_IDENTIFIERS: &[&str] = &[
     // Rhai keywords / control flow / literals
     "let",
     "const",
