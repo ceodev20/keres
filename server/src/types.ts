@@ -165,8 +165,10 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
-  /** Cloudflare Email Sending binding for operator lead alerts. */
+  /** Cloudflare Email Sending binding for operator lead alerts (restricted to hello@). */
   LEAD_EMAIL?: SendEmail;
+  /** Unrestricted auth-email binding when the account plan allows arbitrary recipients. */
+  AUTH_EMAIL?: SendEmail;
   /** Lead alert sender/recipient; seeded from the encrypted vault when present. */
   LEAD_FROM?: string;
   LEAD_NOTIFY_TO?: string;

@@ -1,9 +1,9 @@
 # Keres Browser — MCP
 
-**Version:** 1.3  
+**Version:** 1.4  
 **Status:** Implemented (Stage 11 — see `api/MCP_API.md` and `decisions/ADR-011-native-mcp.md`)  
 **Date:** December 2026
-**Changelog:** 1.2 added `workflow_list` / `workflow_get` / `workflow_replay`, `browser_double_click`, `browser_activate_page`, `browser_upload`, clipboard tools, and capture warnings. 1.3 removes OS clipboard tools from MCP, adds read-only `browser_session`, `browser_downloads`, and `browser_wait_for_download`, restricts `browser_upload` to workspace-relative files, and documents local watch/PWA notification behavior. `browser_open` is the automation entry point (`profile_launch` is desktop-only and creates no MCP session).
+**Changelog:** 1.4 adds always-visible authoring tools with call-time grant enforcement, `system_status`, `system_logs`, `system_help`, and `task_studio_state`; replay/try responses include warning and step-fix diagnostics; sign-in/email errors are specific. 1.2 added `workflow_list` / `workflow_get` / `workflow_replay`, `browser_double_click`, `browser_activate_page`, `browser_upload`, clipboard tools, and capture warnings. 1.3 removes OS clipboard tools from MCP, adds read-only `browser_session`, `browser_downloads`, and `browser_wait_for_download`, restricts `browser_upload` to workspace-relative files, and documents local watch/PWA notification behavior. `browser_open` is the automation entry point (`profile_launch` is desktop-only and creates no MCP session).
 
 ---
 

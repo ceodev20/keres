@@ -87,6 +87,7 @@ authoring_handler!(h_task_create, "task_create");
 authoring_handler!(h_task_create_from_workflow, "task_create_from_workflow");
 authoring_handler!(h_task_list, "task_list");
 authoring_handler!(h_task_get, "task_get");
+authoring_handler!(h_task_studio_state, "task_studio_state");
 authoring_handler!(h_task_update, "task_update");
 authoring_handler!(h_task_delete, "task_delete");
 authoring_handler!(h_task_validate, "task_validate");
@@ -594,6 +595,13 @@ pub fn tools() -> Vec<ToolDef> {
             h_task_get,
         ),
         tool(
+            "task_studio_state",
+            "Task Studio view for one task (taskId) or workspace tasks (optional workflowId): task definition, redacted workflow revision, step proofs, validation issues, recent attempts with run logs, schedule, watch status/history. Read-only.",
+            ToolTier::Standard,
+            schema(json!({ "taskId": arg("Optional task id."), "workflowId": arg("Optional workflow id filter.") }), &[]),
+            h_task_studio_state,
+        ),
+        tool(
             "task_update",
             "Update a task definition (name, goal, workflow binding, watches, etc.).",
             ToolTier::Standard,
@@ -880,6 +888,7 @@ mod tests {
             "workflow_capture_start",
             "task_create_from_workflow",
             "workspace_file_read",
+            "task_studio_state",
         ] {
             assert!(names.contains(&expected), "missing {expected}");
         }

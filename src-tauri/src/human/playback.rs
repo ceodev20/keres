@@ -125,6 +125,9 @@ pub struct HumanPlaybackResult {
     /// replay so the user keeps working where the flow left off — no
     /// tab-switch step needed just to continue recording.
     pub final_page_id: String,
+    /// Non-fatal issues worth surfacing (for example a Keres alert reached
+    /// some destinations but not all). Never contains page contents/secrets.
+    pub warnings: Vec<String>,
 }
 
 /// Set when the user stops a replay mid-run. The run ends loudly with this
@@ -10173,7 +10176,7 @@ pub fn execute_step(
     // recorded on a rendered page; at replay the same page may still be
     // mounting (SPA after navigate/tab_open). Waiting here makes replay
     // reliable without adding explicit wait steps to recordings.
-    if op_needs_target(&op) {
+    if op_needs_target(&op) && !StepResilience::effective(step).skip_if_missing {
         // Frame targets wait on their inner locator: the engine's selector
         // resolution already falls back into child frames, so the wait
         // covers iframe elements without a frame-scoped wait operation.
@@ -10769,6 +10772,7 @@ pub fn playback_recording_with_ai(
     // Per-AI-step captures for post-replay promotion. Built into verdicts
     // only on full success — a failed run's actions are not a proven plan.
     let mut ai_runs: Vec<crate::human::promote::AiRunCapture> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     // Scoped-AI-repair budget: old recordings and drafts get the default.
     let fix_budget = effective_ai_fix_budget(recording);
     let mut fixes_used = 0u32;
@@ -11004,6 +11008,7 @@ pub fn playback_recording_with_ai(
                     // value was never persisted instead of silently losing the
                     // whole notification or failing the task.
                     log::warn!("human playback: alert step {seq} will omit the missing values");
+                    warnings.push(format!("Alert step {seq} omitted missing values: {list}"));
                 }
                 let clipboard = if clipboard_allowed(options) {
                     read_clipboard()
@@ -11051,13 +11056,16 @@ pub fn playback_recording_with_ai(
                     workspace_id: workspace_id.as_deref(),
                     run_id: Some(options.run_id.as_str()),
                 };
-                match crate::tasks::alert::send_alert_step(
+                match crate::tasks::alert::send_alert_step_detailed(
                     &rendered,
                     &ctx,
                     env.composio,
                     options.alert_sink.as_deref(),
                 ) {
-                    Ok(()) => {
+                    Ok(failures) => {
+                        for failure in failures {
+                            warnings.push(format!("Alert step {seq}: {failure}"));
+                        }
                         completed += 1;
                         step_idx += 1;
                         continue;
@@ -12091,6 +12099,7 @@ pub fn playback_recording_with_ai(
         cost_micro_usd,
         cost_exact,
         promotables,
+        warnings,
     }
 }
 

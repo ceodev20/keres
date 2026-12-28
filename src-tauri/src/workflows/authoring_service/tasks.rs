@@ -40,6 +40,7 @@ impl WorkflowAuthoring {
                 let id = required_str(&args, "taskId")?;
                 Ok(json!({ "task": self.tasks.get(id)? }))
             }
+            "task_studio_state" => self.task_studio_state(args),
             "task_validate" => {
                 let id = required_str(&args, "taskId")?;
                 Ok(json!({ "issues": self.tasks.validate(id)? }))
@@ -154,6 +155,71 @@ impl WorkflowAuthoring {
                 format!("unknown workflow authoring method: {other}"),
             )),
         }
+    }
+
+    /// Task Studio view for agents: task + workflow/proofs + validation +
+    /// attempts/run logs + schedule + watch status/history, all redacted.
+    pub(crate) fn task_studio_state(&self, args: Value) -> Result<Value, KeresError> {
+        let task_id = args
+            .get("taskId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let workflow_filter = args
+            .get("workflowId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let mut tasks = if let Some(id) = task_id {
+            vec![self.tasks.get(id)?]
+        } else {
+            self.tasks.list()?
+        };
+        if let Some(workflow_id) = workflow_filter {
+            tasks.retain(|task| {
+                task.workflow_id.as_deref() == Some(workflow_id)
+                    || task.recording_id.as_deref() == Some(workflow_id)
+            });
+        }
+        let mut studios = Vec::new();
+        for task in tasks.into_iter().take(25) {
+            let validation = self.tasks.validate(&task.id).unwrap_or_default();
+            let attempts = self.tasks.attempts(&task.id).unwrap_or_default();
+            let attempts = attempts.into_iter().rev().take(10).collect::<Vec<_>>();
+            let watch_status = self.watches.status(&task.id).ok();
+            let watch_history = self.watches.history(&task.id, 10);
+            let workflow = task
+                .workflow_id
+                .as_deref()
+                .and_then(|id| self.resolve_workflow(id).ok())
+                .map(|workflow| {
+                    let proofs = step_proofs(&workflow.steps);
+                    let workflow = redact_workflow(workflow);
+                    (workflow, proofs)
+                });
+            let (workflow_view, proofs) = match workflow {
+                Some((workflow, proofs)) => (Some(workflow), proofs),
+                None => (None, Vec::new()),
+            };
+            studios.push(json!({
+                "task": task.clone(),
+                "workflow": workflow_view,
+                "proofs": proofs,
+                "validation": validation,
+                "attempts": serde_json::to_value(&attempts).unwrap_or(Value::Null),
+                "watchStatus": watch_status,
+                "watchHistory": watch_history,
+                "schedule": task.schedule,
+            }));
+        }
+        if task_id.is_some() && studios.len() == 1 {
+            let mut studio = studios.remove(0);
+            if let Some(object) = studio.as_object_mut() {
+                object.insert("ok".to_string(), json!(true));
+            }
+            return Ok(studio);
+        }
+        Ok(json!({ "tasks": studios, "count": studios.len() }))
     }
 
     pub(crate) fn create_task(&self, args: Value, ctx: &CallCtx) -> Result<Value, KeresError> {

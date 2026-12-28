@@ -965,50 +965,91 @@ fn normalize_base_url(raw: &str) -> String {
     }
 }
 
-/// Transport failures carry no URL/body detail (AGENTS.md §22: no secrets or
-/// identifiers in errors beyond what the taxonomy allows). Backend
-/// structured codes are honored first: device denials (ADR-040) surface as
-/// their own errors so the manager can mark standing locally instead of
-/// reporting a generic failure.
+/// Transport failures carry no URL/body detail (AGENTS.md 22: no secrets or
+/// identifiers in errors beyond what the taxonomy allows). Backend structured
+/// codes are honored for every status; otherwise fall back to the status map.
 fn map_transport_error(error: ureq::Error) -> KeresError {
     match error {
-        ureq::Error::Status(code @ (401 | 403), response) => {
-            map_device_denial(code, response).unwrap_or_else(|| map_status(code))
+        ureq::Error::Status(code, response) => {
+            let body = response.into_string().unwrap_or_default();
+            let parsed = serde_json::from_str::<serde_json::Value>(&body).ok();
+            let code_text = parsed
+                .as_ref()
+                .and_then(|value| value.get("code"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let message = parsed
+                .as_ref()
+                .and_then(|value| value.get("message"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            map_backend_error(code, code_text, message)
         }
-        ureq::Error::Status(code, _) => map_status(code),
         ureq::Error::Transport(_) => KeresError::internal(
             "could not reach the Keres backend; check your connection and try again",
         ),
     }
 }
 
-/// Extracts a backend structured code from a denial response. `None` means
-/// "no structured code — fall back to the status mapping."
-fn map_device_denial(status: u16, response: ureq::Response) -> Option<KeresError> {
-    if status != 401 && status != 403 {
-        return None;
+fn map_backend_error(status: u16, code: &str, message: &str) -> KeresError {
+    match code {
+        "DEVICE_APPROVAL_REQUIRED" => return KeresError::auth_device_approval(),
+        "DEVICE_REVOKED" => return KeresError::auth_device_revoked(),
+        "ACCOUNT_SUSPENDED" => return KeresError::auth_account_suspended(),
+        "AUTH_SESSION_INVALID" => return KeresError::auth_session_invalid(),
+        "AUTH_RATE_LIMITED" => {
+            return KeresError::new(
+                "AUTH_RATE_LIMITED",
+                crate::errors::ErrorCategory::Cloud,
+                "Too many sign-in attempts. Wait a minute and try again.",
+            )
+        }
+        "AUTH_EMAIL_FAILED" => return KeresError::new(
+            "AUTH_EMAIL_FAILED",
+            crate::errors::ErrorCategory::Cloud,
+            "Could not send the sign-in email. Wait a minute, check the address, and try again.",
+        ),
+        "AUTH_UNREACHABLE" => {
+            return KeresError::new(
+                "AUTH_UNREACHABLE",
+                crate::errors::ErrorCategory::Cloud,
+                "Could not reach the sign-in service. Check your connection and try again.",
+            )
+        }
+        "AUTH_INVALID_REQUEST" => {
+            let detail = message.trim();
+            let detail = if detail.is_empty() || detail.len() > 180 {
+                "check the email address and try again"
+            } else {
+                detail
+            };
+            return KeresError::invalid_argument(detail);
+        }
+        "BACKEND_NOT_CONFIGURED" => return KeresError::new(
+            "BACKEND_NOT_CONFIGURED",
+            crate::errors::ErrorCategory::Configuration,
+            "Keres sign-in is not configured on this server. Check the account server in Settings.",
+        ),
+        _ => {}
     }
-    let body = response.into_string().unwrap_or_default();
-    let code = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()?
-        .get("code")?
-        .as_str()?
-        .to_string();
-    match code.as_str() {
-        "DEVICE_APPROVAL_REQUIRED" => Some(KeresError::auth_device_approval()),
-        "DEVICE_REVOKED" => Some(KeresError::auth_device_revoked()),
-        "ACCOUNT_SUSPENDED" => Some(KeresError::auth_account_suspended()),
-        "AUTH_SESSION_INVALID" => Some(KeresError::auth_session_invalid()),
-        _ => None,
-    }
+    map_status(status)
 }
 
 fn map_status(code: u16) -> KeresError {
     match code {
+        400 => KeresError::invalid_argument("check the request and try again"),
         401 => KeresError::auth_required(),
+        403 => KeresError::auth_required(),
         404 | 410 => KeresError::auth_session_invalid(),
-        429 => KeresError::internal(
-            "the Keres backend is rate-limiting this device; try again shortly",
+        429 => KeresError::new(
+            "AUTH_RATE_LIMITED",
+            crate::errors::ErrorCategory::Cloud,
+            "Too many sign-in attempts. Wait a minute and try again.",
+        ),
+        502 | 503 | 504 => KeresError::new(
+            "AUTH_SERVICE_UNAVAILABLE",
+            crate::errors::ErrorCategory::Cloud,
+            "The Keres sign-in service is temporarily unavailable. Try again shortly.",
         ),
         _ => KeresError::internal("the Keres backend request failed; try again shortly"),
     }
@@ -1982,5 +2023,28 @@ mod tests {
         switchable.set_backend(None);
         assert_eq!(switchable.mode(), BackendMode::Local);
         let _ = Arc::new(switchable);
+    }
+
+    #[test]
+    fn backend_errors_are_actionable_for_every_status() {
+        let email = map_backend_error(502, "AUTH_EMAIL_FAILED", "");
+        assert_eq!(email.code, "AUTH_EMAIL_FAILED");
+        assert!(email.message.contains("sign-in email"));
+        let rate = map_backend_error(429, "AUTH_RATE_LIMITED", "");
+        assert_eq!(rate.code, "AUTH_RATE_LIMITED");
+        assert!(rate.message.contains("Wait a minute"));
+        let invalid = map_backend_error(
+            400,
+            "AUTH_INVALID_REQUEST",
+            "A valid email address is required.",
+        );
+        assert!(invalid.message.contains("valid email"));
+        let unavailable = map_backend_error(503, "", "");
+        assert_eq!(unavailable.code, "AUTH_SERVICE_UNAVAILABLE");
+        assert!(unavailable.message.contains("temporarily unavailable"));
+        assert_eq!(
+            map_backend_error(403, "DEVICE_REVOKED", "").code,
+            "AUTH_DEVICE_REVOKED"
+        );
     }
 }

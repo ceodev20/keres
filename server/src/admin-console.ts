@@ -481,6 +481,13 @@ export const VAULT_CATALOG: VaultCatalogEntry[] = [
     required: false,
   },
   {
+    keyId: "BREVO_API_KEY",
+    group: "Email",
+    label: "Brevo transactional API key (auth/email fallback)",
+    provider: "brevo",
+    required: false,
+  },
+  {
     keyId: "SEND_EMAIL_HOOK_SECRET",
     group: "Email",
     label: "Supabase Send Email Hook secret (v1,whsec_...)",

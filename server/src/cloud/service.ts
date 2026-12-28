@@ -2321,6 +2321,8 @@ export class CloudService {
   private async finalizeClosedSession(sessionId: string): Promise<void> {
     const session = await this.store.getSession(sessionId);
     if (!session || (session.state !== "closed" && session.state !== "expired")) return;
+    // Legacy/bad rows can have an empty machine id; never query with "".
+    if (!session.machineId) return;
     const machine = await this.store.getMachine(session.accountId, session.machineId);
     if (!machine || machine.executionMode !== "ephemeral") return;
     const now = this.now();
@@ -2379,7 +2381,11 @@ export class CloudService {
       return;
     }
     for (const session of sessions) {
-      await this.finalizeClosedSession(session.sessionId);
+      try {
+        await this.finalizeClosedSession(session.sessionId);
+      } catch (error) {
+        console.error("cloud_session_finalize_failed", session.sessionId, String(error));
+      }
     }
   }
 
@@ -2805,16 +2811,29 @@ export class CloudService {
    */
   async tick(): Promise<void> {
     const now = this.now();
-    const due = await this.store.dueSchedules(now, 50);
-    for (const schedule of due) {
-      await this.fireSchedule(schedule, now);
-    }
-    await this.watchdog(now);
-    await this.expireOverdueJobs(now);
-    await this.expireStaleJobs(now);
-    await this.expireInteractiveSessions(now);
-    await this.finalizeClosedSessions();
-    await this.collectNetworkUsage(now);
+    const stage = async (name: string, run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (error) {
+        console.error("cloud_tick_stage_failed", name, String(error).slice(0, 300));
+      }
+    };
+    await stage("schedules", async () => {
+      const due = await this.store.dueSchedules(now, 50);
+      for (const schedule of due) {
+        try {
+          await this.fireSchedule(schedule, now);
+        } catch (error) {
+          console.error("cloud_schedule_failed", schedule.scheduleId, String(error).slice(0, 300));
+        }
+      }
+    });
+    await stage("watchdog", () => this.watchdog(now));
+    await stage("overdue_jobs", () => this.expireOverdueJobs(now));
+    await stage("stale_jobs", () => this.expireStaleJobs(now));
+    await stage("interactive_sessions", () => this.expireInteractiveSessions(now));
+    await stage("closed_sessions", () => this.finalizeClosedSessions());
+    await stage("network_usage", () => this.collectNetworkUsage(now));
   }
 
   /**

@@ -62,6 +62,7 @@ pub struct WorkflowAuthoring {
     pub(crate) watches: Arc<WatchManager>,
     pub(crate) enterprise: Arc<EnterpriseManager>,
     pub(crate) composio: Arc<ComposioManager>,
+    pub(crate) alerts: Option<Arc<dyn crate::tasks::alert::KeresAlertSink>>,
     pub(crate) promote_stash:
         Arc<Mutex<HashMap<String, Vec<crate::human::promote::PromotedCandidate>>>>,
     pub(crate) events: AuthoringEventSink,
@@ -82,6 +83,7 @@ impl WorkflowAuthoring {
         watches: Arc<WatchManager>,
         enterprise: Arc<EnterpriseManager>,
         composio: Arc<ComposioManager>,
+        alerts: Option<Arc<dyn crate::tasks::alert::KeresAlertSink>>,
         promote_stash: Arc<Mutex<HashMap<String, Vec<crate::human::promote::PromotedCandidate>>>>,
         events: AuthoringEventSink,
     ) -> Arc<Self> {
@@ -117,6 +119,7 @@ impl WorkflowAuthoring {
             watches,
             enterprise,
             composio,
+            alerts,
             promote_stash,
             events,
             state: Mutex::new(AuthoringState {
@@ -1689,6 +1692,7 @@ impl WorkflowAuthoring {
         }
         let recording = draft_as_recording(&draft);
         let options = PlaybackRunOptions {
+            alert_sink: self.alerts.clone(),
             authority: Some(authority.clone()),
             ..Default::default()
         };
@@ -1717,6 +1721,12 @@ impl WorkflowAuthoring {
             "error": result.error,
             "variables": bounded_vars_json(&result.variables),
             "usage": result.usage,
+            "warnings": result.warnings,
+            "aiFixes": result.ai_fixes.iter().map(|fix| json!({
+                "stepSeq": fix.step_seq,
+                "kind": fix.kind,
+                "detail": fix.detail.chars().take(300).collect::<String>(),
+            })).collect::<Vec<_>>(),
             "proofs": step_proofs(&draft.steps),
         }))
     }
@@ -1759,7 +1769,7 @@ impl WorkflowAuthoring {
             cancel: Arc::new(AtomicBool::new(false)),
             progress: None,
             human_wait_secs: 0,
-            alert_sink: None,
+            alert_sink: self.alerts.clone(),
             authority: Some(authority.clone()),
         };
         let ai_manager = if allow_ai && authority.allow_generative_ai {
@@ -1814,7 +1824,12 @@ impl WorkflowAuthoring {
             "error": result.error,
             "variables": bounded_vars_json(&result.variables),
             "usage": result.usage,
-            "aiFixes": result.ai_fixes.len(),
+            "warnings": result.warnings,
+            "aiFixes": result.ai_fixes.iter().map(|fix| json!({
+                "stepSeq": fix.step_seq,
+                "kind": fix.kind,
+                "detail": fix.detail.chars().take(300).collect::<String>(),
+            })).collect::<Vec<_>>(),
             "proofs": step_proofs(&draft.steps),
         }))
     }
@@ -1927,7 +1942,7 @@ impl WorkflowAuthoring {
             cancel: Arc::new(AtomicBool::new(false)),
             progress: None,
             human_wait_secs: 0,
-            alert_sink: None,
+            alert_sink: self.alerts.clone(),
             authority: Some(authority),
         };
         let ai_manager = if allow_ai {
@@ -1962,8 +1977,14 @@ impl WorkflowAuthoring {
             "failedStep": result.failed_step,
             "error": result.error,
             "variables": bounded_vars_json(&selected),
-            "repaired": result.ai_fixes.len(),
+            "repaired": result.ai_fixes.iter().filter(|fix| fix.kind != "skipped").count(),
             "skipped": result.ai_fixes.iter().filter(|fix| fix.kind == "skipped").count(),
+            "aiFixes": result.ai_fixes.iter().map(|fix| json!({
+                "stepSeq": fix.step_seq,
+                "kind": fix.kind,
+                "detail": fix.detail.chars().take(300).collect::<String>(),
+            })).collect::<Vec<_>>(),
+            "warnings": result.warnings,
             "restarted": result.restarts,
             "recordingWarnings": recording.warnings,
             "usage": result.usage,

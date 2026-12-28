@@ -488,3 +488,10 @@ Residual: the default TTS provider is an online Microsoft Edge Read Aloud client
 - **Clipboard:** MCP does not expose clipboard tools; MCP-derived workflows never receive clipboard authority. Playback conditions, tab URLs, app arguments, recursive branch steps, and direct clipboard steps all enforce the same ceiling. `browser_upload` accepts existing workspace-relative files only.
 - **Downloads:** browser downloads are routed to `<workspace>/Downloads`; `browser_downloads` and `browser_wait_for_download` hide partial files and expose only workspace-relative metadata/text paths. Document/image reads stay inside the sandbox.
 - **Concurrency:** session events are published outside locks; subscribers are snapshotted as `Arc` callbacks. Watch start detects an active non-user MCP session for the bound profile and returns `WATCH_SESSION_CONFLICT`; a SameTab watch restores its watched page after a run.
+---
+
+## Auth email and MCP desktop parity (ADR-102)
+
+- **Auth vs lead email:** auth mail never uses the destination-restricted `LEAD_EMAIL` Cloudflare binding. It uses `AUTH_EMAIL` only when the account plan permits arbitrary recipients, with optional Brevo API fallback; provider errors are structured (`AUTH_EMAIL_FAILED`) and logged without recipient addresses or credentials. The desktop maps backend error codes for all HTTP statuses to actionable messages.
+- **MCP tool visibility:** tier-allowed authoring tools remain listed so existing sessions see them immediately; `mcp.workflowAuthoring` is enforced at every call and unauthorized calls return `MCP_PERMISSION_DENIED`. `workflow_capabilities` reports the current grant.
+- **CLI parity:** `system_status`, `system_logs` (bounded 500-line/40k-char, sanitized local tail, no caller paths), `system_help`, and `task_studio_state` are read-only MCP tools. Agents are instructed never to shell out to `keres-cli.exe` or direct HTTP scripts. Task/workflow values and proofs remain redacted.

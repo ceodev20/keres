@@ -880,6 +880,7 @@ export class SupabaseCloudStore implements CloudStore {
   }
 
   async getMachine(accountId: string, machineId: string): Promise<CloudMachine | null> {
+    if (!machineId.trim()) return null;
     const rows = await this.rows(
       `/keres_cloud_machines?account_id=eq.${encodeURIComponent(accountId)}&machine_id=eq.${encodeURIComponent(machineId)}&limit=1`,
     );

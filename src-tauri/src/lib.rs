@@ -521,6 +521,8 @@ pub fn run() {
                 sessions: Arc::clone(&sessions),
                 automation: Arc::clone(&automation),
                 workspaces: Arc::clone(&workspaces),
+                auth: Arc::clone(&auth),
+                runtime: Arc::clone(&runtime),
             });
             let mcp_tokens = Arc::new(TokenService::new(
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
@@ -1148,6 +1150,10 @@ pub(crate) fn build_workspace_core(
         Arc::clone(&watches),
         Arc::clone(&enterprise),
         Arc::clone(composio),
+        Some(
+            Arc::new(tasks::alert::ControlAlertSink::new(Arc::clone(&auth)))
+                as Arc<dyn tasks::alert::KeresAlertSink>,
+        ),
         Arc::clone(&promote_stash),
         authoring_events,
     );

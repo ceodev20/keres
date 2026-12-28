@@ -190,6 +190,18 @@ pub fn send_alert_step(
     composio: Option<&crate::integrations::composio::ComposioManager>,
     keres: Option<&dyn KeresAlertSink>,
 ) -> Result<(), KeresError> {
+    send_alert_step_detailed(step, context, composio, keres).map(|_| ())
+}
+
+/// Same delivery semantics as [`send_alert_step`], but returns non-fatal
+/// partial-delivery warnings so callers (replay/task history/MCP) can show
+/// which destination failed instead of only writing a log line.
+pub fn send_alert_step_detailed(
+    step: &AlertStep,
+    context: &AlertContext<'_>,
+    composio: Option<&crate::integrations::composio::ComposioManager>,
+    keres: Option<&dyn KeresAlertSink>,
+) -> Result<Vec<String>, KeresError> {
     step.validate()?;
     let title = if step.title.trim().is_empty() {
         format!("{} checkpoint", context.task_name)
@@ -259,7 +271,7 @@ pub fn send_alert_step(
         }
     }
     if failures.is_empty() {
-        Ok(())
+        Ok(Vec::new())
     } else if step.stop_on_failure {
         Err(KeresError::new(
             "ALERT_DELIVERY_FAILED",
@@ -272,7 +284,7 @@ pub fn send_alert_step(
             context.step_seq.unwrap_or(0),
             failures.join("; ")
         );
-        Ok(())
+        Ok(failures)
     }
 }
 

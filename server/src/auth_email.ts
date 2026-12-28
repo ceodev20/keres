@@ -175,15 +175,20 @@ export async function handleAuthSendEmailHook(req: Request, env: Env): Promise<R
   }
   const content = authEmailContent(env, payload);
   if (!content) return fail("AUTH_HOOK_INVALID", "Hook payload has no recipient.", 400);
-  const result = await sendEmail(env, {
-    from: senderAddress(env),
-    to: content.to,
-    replyTo: emailReplyTo(env),
-    subject: content.subject,
-    text: content.text,
-    html: content.html,
-  });
+  const result = await sendEmail(
+    env,
+    {
+      from: senderAddress(env),
+      to: content.to,
+      replyTo: emailReplyTo(env),
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
+    },
+    "auth",
+  );
   if (!result.ok) {
+    console.error("auth_send_email_failed", result.error);
     return json({ error: { http_code: 500, message: result.error } }, 500);
   }
   return json({}, 200);

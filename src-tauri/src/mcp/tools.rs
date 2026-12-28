@@ -1475,6 +1475,78 @@ fn handle_wait_for_download(
     Ok(ToolCallResult::structured(&value))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemLogsArgs {
+    #[serde(default)]
+    lines: Option<usize>,
+    #[serde(default)]
+    contains: Option<String>,
+    #[serde(default)]
+    task_id: Option<String>,
+    #[serde(default)]
+    workflow_id: Option<String>,
+}
+
+fn handle_system_status(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
+    let status = ctx.backend.system_status().map_err(ToolError::from)?;
+    Ok(ToolCallResult::structured(&status))
+}
+
+fn handle_system_logs(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: SystemLogsArgs = parse_args(args)?;
+    let lines = args.lines.unwrap_or(100).clamp(1, 500);
+    let contains = args.contains.or(args.task_id).or(args.workflow_id);
+    let logs = ctx
+        .backend
+        .system_logs(lines, contains.as_deref())
+        .map_err(ToolError::from)?;
+    Ok(ToolCallResult::structured(&logs))
+}
+
+fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let topic = args
+        .get("topic")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+    let tools: Vec<Value> = crate::mcp::registry::tool_definitions()
+        .into_iter()
+        .filter(|definition| definition.tier <= crate::mcp::preset::max_tool_tier(ctx.preset))
+        .filter(|definition| {
+            topic
+                .as_deref()
+                .map(|topic| {
+                    definition.name.to_ascii_lowercase().contains(topic)
+                        || definition.description.to_ascii_lowercase().contains(topic)
+                })
+                .unwrap_or(true)
+        })
+        .map(|definition| {
+            json!({
+                "name": definition.name,
+                "description": definition.description,
+            })
+        })
+        .collect();
+    Ok(ToolCallResult::structured(&json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "cliIndependent": true,
+        "note": "Use these MCP tools directly. Do not shell out to keres-cli.exe; status, logs, workflows, tasks, watches, workspace files, downloads, and browser control are all available here.",
+        "guidance": {
+            "status": "Call system_status (account, profiles, sessions, tasks, MCP/gateway settings).",
+            "logs": "Call system_logs with lines/contains (or taskId/workflowId) to inspect bounded, redacted local logs.",
+            "taskStudio": "Call task_studio_state for task + workflow + proofs + validation + attempts + watch + schedule.",
+            "workflowChanges": "Use workflow_draft_* then workflow_draft_try/verify; save with workflow_draft_save.",
+            "watchAndAlerts": "Create task/watch, close MCP sessions before watch_arm, and test with watch_test/task_run.",
+            "cli": "CLI is not required. Never call keres-cli from an agent session."
+        },
+        "toolCount": tools.len(),
+        "tools": tools,
+    })))
+}
+
 // --- schema helpers ----------------------------------------------------------
 
 fn prop_string(description: &str) -> Value {
@@ -2040,6 +2112,38 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_network_requests,
         ),
         def(
+            "system_status",
+            "Read-only Keres status: version, account sign-in/plan, workspace, profile/session/runtime/task/watch counts, and MCP/gateway settings. Use instead of keres-cli status.",
+            ToolTier::Safe,
+            object_schema(json!({}), &[]),
+            handle_system_status,
+        ),
+        def(
+            "system_logs",
+            "Read a bounded recent tail of local Keres app logs (lines 1-500, optional contains/taskId/workflowId). Use instead of keres-cli logs; output is redacted/sanitized.",
+            ToolTier::Standard,
+            object_schema(
+                json!({
+                    "lines": json!({"type":"integer","minimum":1,"maximum":500,"default":100}),
+                    "contains": prop_string("Optional case-insensitive substring filter."),
+                    "taskId": prop_string("Optional task id to filter log lines."),
+                    "workflowId": prop_string("Optional workflow id to filter log lines.")
+                }),
+                &[]
+            ),
+            handle_system_logs,
+        ),
+        def(
+            "system_help",
+            "List Keres MCP capabilities and how to do status, logs, tasks, workflows, watches, and files without keres-cli. Optional topic filter.",
+            ToolTier::Safe,
+            object_schema(
+                json!({ "topic": prop_string("Optional name/topic filter (e.g. task, watch, gmail, logs).") }),
+                &[]
+            ),
+            handle_system_help,
+        ),
+        def(
             "browser_upload",
             "Set the files of an <input type=file> element. Files must already be imported into the active workspace (workspace-relative paths such as 'Reports/invoice.pdf', see workspace_file_list). Host/OS paths are refused.",
             ToolTier::Advanced,
@@ -2367,6 +2471,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 124);
+        assert_eq!(tiers.len(), 128);
     }
 }

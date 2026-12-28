@@ -3397,6 +3397,7 @@ mod tests {
             ai_fixes: Vec::new(),
             restarts: 0,
             final_page_id: String::new(),
+            warnings: Vec::new(),
             promotables: Vec::new(),
         };
         let dto = super::to_playback_dto(result, 2);

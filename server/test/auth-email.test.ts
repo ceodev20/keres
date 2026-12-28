@@ -22,7 +22,7 @@ function envWith(send: ReturnType<typeof vi.fn>): Env {
     SEND_EMAIL_HOOK_SECRET: secret,
     AUTH_EMAIL_FROM: "notifications@keresruntime.com",
     EMAIL_REPLY_TO: "hello@keresruntime.com",
-    LEAD_EMAIL: { send },
+    AUTH_EMAIL: { send },
   } as unknown as Env;
 }
 
@@ -71,6 +71,70 @@ describe("auth send-email hook", () => {
     expect(String(message.text)).toContain(
       "https://project.supabase.co/auth/v1/verify?token=hash_123&type=magiclink",
     );
+  });
+
+  it("never routes auth mail through the destination-restricted lead binding", async () => {
+    const leadSend = vi.fn(async (_message: unknown) => undefined);
+    const env = {
+      SUPABASE_URL: "https://project.supabase.co",
+      SEND_EMAIL_HOOK_SECRET: secret,
+      AUTH_EMAIL_FROM: "notifications@keresruntime.com",
+      EMAIL_REPLY_TO: "hello@keresruntime.com",
+      LEAD_EMAIL: { send: leadSend },
+    } as unknown as Env;
+    const body = JSON.stringify({
+      user: { email: "user@example.com" },
+      email_data: { token_hash: "hash_2", email_action_type: "magiclink" },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const req = new Request("https://keres-backend.workers.dev/v1/auth/send-email", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "webhook-id": "msg_3",
+        "webhook-timestamp": timestamp,
+        "webhook-signature": sign("msg_3", timestamp, body),
+      },
+    });
+    const response = await handleAuthSendEmailHook(req, env);
+    expect(response.status).toBe(500);
+    expect(leadSend).not.toHaveBeenCalled();
+  });
+
+  it("falls back to Brevo when the auth binding fails", async () => {
+    const authSend = vi.fn(async () => {
+      throw new Error("E_RECIPIENT_PLAN_RESTRICTED");
+    });
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const env = {
+        ...envWith(authSend),
+        BREVO_API_KEY: "xkeysib-test",
+      } as unknown as Env;
+      const body = JSON.stringify({
+        user: { email: "user@example.com" },
+        email_data: { token_hash: "hash_3", email_action_type: "magiclink" },
+      });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const req = new Request("https://keres-backend.workers.dev/v1/auth/send-email", {
+        method: "POST",
+        body,
+        headers: {
+          "content-type": "application/json",
+          "webhook-id": "msg_4",
+          "webhook-timestamp": timestamp,
+          "webhook-signature": sign("msg_4", timestamp, body),
+        },
+      });
+      const response = await handleAuthSendEmailHook(req, env);
+      expect(response.status).toBe(200);
+      expect(authSend).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("rejects an unsigned hook request", async () => {

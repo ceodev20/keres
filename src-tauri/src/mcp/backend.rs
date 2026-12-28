@@ -87,6 +87,22 @@ pub trait ToolBackend: Send + Sync {
         false
     }
 
+    /// Read-only runtime/account/task counts for `system_status` (no secrets).
+    fn system_status(&self) -> Result<Value, KeresError> {
+        Err(KeresError::internal(
+            "system status is not available in this context",
+        ))
+    }
+
+    /// Reads the bounded local app-log tail for `system_logs`. Never accepts a
+    /// path from the caller and never returns secrets; production resolves the
+    /// active workspace's log directory.
+    fn system_logs(&self, _max_lines: usize, _contains: Option<&str>) -> Result<Value, KeresError> {
+        Err(KeresError::internal(
+            "system logs are not available in this context",
+        ))
+    }
+
     /// Dispatches one workflow authoring/capture/task/watch/file method to the
     /// shared authoring service. MCP handlers are thin adapters; tests and
     /// contexts without a workspace get an honest unavailable error.
@@ -95,6 +111,81 @@ pub trait ToolBackend: Send + Sync {
             "workflow authoring is not available in this context",
         ))
     }
+}
+
+/// Bounded local log tail shared by `system_logs`. Newest rotation first,
+/// filtered case-insensitively, control characters stripped, cap 500 lines and
+/// 40k output chars. Never exposes paths or reads caller-supplied files.
+pub(crate) fn read_log_tail(
+    log_dir: &std::path::Path,
+    max_lines: usize,
+    contains: Option<&str>,
+) -> Result<Value, KeresError> {
+    let limit = max_lines.clamp(1, 500);
+    let needle = contains
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(log_dir)
+        .map_err(|_| KeresError::storage("unable to read the app log directory"))?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_string_lossy().to_string();
+            if !(name == "keres.log" || name.starts_with("keres.log_")) {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((modified, path))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut lines: Vec<String> = Vec::new();
+    for (_, path) in files.into_iter().take(8) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut chunk: Vec<String> = text
+            .lines()
+            .filter(|line| {
+                needle
+                    .as_deref()
+                    .map(|needle| line.to_ascii_lowercase().contains(needle))
+                    .unwrap_or(true)
+            })
+            .map(|line| {
+                line.chars()
+                    .filter(|ch| !ch.is_control() || *ch == '\t')
+                    .take(600)
+                    .collect::<String>()
+            })
+            .collect();
+        chunk.reverse();
+        lines.extend(chunk);
+        if lines.len() >= limit {
+            break;
+        }
+    }
+    lines.truncate(limit);
+    let mut total_chars = 0usize;
+    let mut bounded = Vec::new();
+    for line in lines {
+        if total_chars + line.len() > 40_000 {
+            break;
+        }
+        total_chars += line.len() + 1;
+        bounded.push(line);
+    }
+    Ok(serde_json::json!({
+        "lines": bounded,
+        "returned": bounded.len(),
+        "truncated": total_chars >= 40_000,
+    }))
 }
 
 /// Production backend over the real Keres managers.
@@ -227,6 +318,8 @@ pub struct WorkspaceToolBackend {
     pub sessions: Arc<SessionManager>,
     pub automation: Arc<crate::automation::manager::AutomationManager>,
     pub workspaces: Arc<crate::state::WorkspaceRegistry>,
+    pub auth: Arc<crate::auth::AuthManager>,
+    pub runtime: Arc<crate::runtime::manager::RuntimeManager>,
 }
 
 impl WorkspaceToolBackend {
@@ -325,6 +418,42 @@ impl ToolBackend for WorkspaceToolBackend {
         self.current().automation_capabilities(session_id)
     }
 
+    fn system_status(&self) -> Result<Value, KeresError> {
+        let workspace = self.workspaces.active();
+        let config = workspace.config.read().ok();
+        let auth = self.auth.status();
+        let tasks = workspace.tasks.list().map(|items| items.len()).unwrap_or(0);
+        let watches = workspace.watches.list().len();
+        Ok(serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "workspaceId": workspace.workspace_id,
+            "account": {
+                "signedIn": auth.signed_in,
+                "plan": auth.plan,
+            },
+            "profiles": workspace.profiles.list().len(),
+            "sessions": self.sessions.list_sessions().len(),
+            "runtimes": self.runtime.list_runtimes().len(),
+            "tasks": tasks,
+            "watches": watches,
+            "mcp": config.as_ref().map(|config| serde_json::json!({
+                "enabled": config.mcp.enabled,
+                "port": config.mcp.port,
+                "preset": config.mcp.default_preset.as_str(),
+                "workflowAuthoring": config.mcp.workflow_authoring,
+            })),
+            "gateway": config.as_ref().map(|config| serde_json::json!({
+                "enabled": config.gateway.enabled,
+                "port": config.gateway.port,
+            })),
+        }))
+    }
+
+    fn system_logs(&self, max_lines: usize, contains: Option<&str>) -> Result<Value, KeresError> {
+        let workspace = self.workspaces.active();
+        read_log_tail(&workspace.storage.log_dir, max_lines, contains)
+    }
+
     fn workspace_files_root(&self) -> Option<std::path::PathBuf> {
         Some(self.workspaces.active().storage.ai_files_dir.clone())
     }
@@ -341,5 +470,27 @@ impl ToolBackend for WorkspaceToolBackend {
     fn authoring_call(&self, method: &str, params: Value) -> Result<Value, KeresError> {
         let workspace = self.workspaces.active();
         workspace.authoring.dispatch(method, params)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_log_tail;
+
+    #[test]
+    fn log_tail_is_bounded_filtered_and_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("keres.log"),
+            "old warning\nnew error line\n",
+        )
+        .unwrap();
+        let out = read_log_tail(dir.path(), 10, Some("ERROR")).unwrap();
+        let lines = out["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].as_str().unwrap().contains("new error"));
+        let all = read_log_tail(dir.path(), 1, None).unwrap();
+        assert_eq!(all["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(all["lines"][0], "new error line");
     }
 }

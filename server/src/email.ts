@@ -54,14 +54,30 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export async function sendEmail(env: Env, message: OutboundEmail): Promise<EmailResult> {
+export type EmailPurpose = "auth" | "lead";
+
+/**
+ * Sends one transactional email. Auth mail goes to arbitrary user addresses and
+ * must use the unrestricted AUTH_EMAIL binding (or Brevo); the restricted
+ * LEAD_EMAIL binding is only eligible for internal lead alerts.
+ */
+export async function sendEmail(
+  env: Env,
+  message: OutboundEmail,
+  purpose: EmailPurpose = "lead",
+): Promise<EmailResult> {
   const from = cleanAddress(message.from, DEFAULT_AUTH_FROM);
   const to = cleanAddress(message.to, DEFAULT_TO);
   const replyTo = cleanAddress(message.replyTo || emailReplyTo(env), DEFAULT_REPLY_TO);
+  const failures: string[] = [];
 
-  if (env.LEAD_EMAIL) {
+  const tryBinding = async (
+    binding: Env["AUTH_EMAIL"] | undefined,
+    label: string,
+  ): Promise<EmailResult | null> => {
+    if (!binding) return null;
     try {
-      await env.LEAD_EMAIL.send({
+      await binding.send({
         from: { name: "Keres", email: from },
         to,
         replyTo,
@@ -72,15 +88,30 @@ export async function sendEmail(env: Env, message: OutboundEmail): Promise<Email
       return { ok: true, error: "" };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      return { ok: false, error: detail.slice(0, 240) || "Email send failed." };
+      failures.push(`${label}: ${detail.slice(0, 160) || "send failed"}`);
+      return null;
     }
+  };
+
+  if (purpose === "auth") {
+    const sent = await tryBinding(env.AUTH_EMAIL, "AUTH_EMAIL");
+    if (sent) return sent;
+    // Never route arbitrary auth recipients through the destination-restricted
+    // lead binding: Cloudflare rejects them with E_RECIPIENT_NOT_ALLOWED.
+  } else {
+    const sent = await tryBinding(env.LEAD_EMAIL, "LEAD_EMAIL");
+    if (sent) return sent;
   }
 
   const apiKey = (env.BREVO_API_KEY ?? "").trim();
   if (!apiKey) {
     return {
       ok: false,
-      error: "No email sender is configured (add the LEAD_EMAIL binding or BREVO_API_KEY).",
+      error:
+        failures.join("; ") ||
+        `No ${purpose} email sender is configured (add ${
+          purpose === "auth" ? "AUTH_EMAIL" : "LEAD_EMAIL"
+        } or BREVO_API_KEY).`,
     };
   }
   try {
@@ -101,12 +132,14 @@ export async function sendEmail(env: Env, message: OutboundEmail): Promise<Email
       }),
     });
     if (!response.ok) {
-      return { ok: false, error: `Brevo email send failed (${response.status}).` };
+      failures.push(`Brevo email send failed (${response.status}).`);
+      return { ok: false, error: failures.join("; ") };
     }
     return { ok: true, error: "" };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: detail.slice(0, 240) || "Brevo email send failed." };
+    failures.push(detail.slice(0, 240) || "Brevo email send failed.");
+    return { ok: false, error: failures.join("; ") };
   }
 }
 

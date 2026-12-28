@@ -274,3 +274,8 @@ Workflow authoring through MCP is **off by default** (`Settings â†’ AI access â†
 - Files imported through the Files UI are copied into the active workspace after an explicit review of destination, size, conflicts, and skipped links. The local browser download folder is `<workspace>/Downloads`; MCP and workflow agents see only workspace-relative paths.
 - Live watches and their alert feed run locally while Keres is open; the default alert destination is the Keres PWA/in-app notification feed. No external push or email delivery is implied, and existing local AI provider endpoints remain reachable (no private-network blocking).
 - Notification titles/bodies and watch summaries may contain page-derived text; they stay in local workspace/app storage and are not sent to Keres servers by this feature. Do not trigger alerts from content you do not want stored locally.
+---
+
+## 14. Auth email transport (ADR-102)
+
+Sign-in emails are sent by the Keres account backend through a transactional email provider (Cloudflare Email Sending with an unrestricted auth binding where available, or a configured Brevo API key/SMTP). Only the recipient address and one-time sign-in link are transmitted; passwords, workspace data, and browsing data are never included. Provider errors are logged without recipient or credential details.
