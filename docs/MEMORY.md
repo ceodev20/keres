@@ -5704,3 +5704,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added gated MCP tools `local_trigger_list`, `local_trigger_create`, `local_trigger_delete`, `local_trigger_set_enabled` (tool count 146).
 - Public test repo CI run `52539546991` on `d1a1cdb` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: local loopback HTTP listener triggers, typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
+
+
+### Local loopback HTTP triggers (Dec 29 2026)
+
+- Added local trigger kind `http`: creates a capability token hashed at rest and returns a loopback hook URL `http://127.0.0.1:9381/hooks/<token>` (port override `KERES_LOCAL_TRIGGER_PORT`). TaskManager starts a loopback-only JSON/bounded-body POST listener; matched active triggers queue the bound task through `queue_event` with `trigger.source=http`, `trigger.event_id`, `trigger.task_id`, and bounded `trigger.body` (4 KB max, request body max 64 KB).
+- MCP `local_trigger_create` supports `kind: "http"`, returns `hookUrl`; local file/poll triggers remain. Tool count 146.
+- Public test repo CI run `52562163826` on `8441922` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
