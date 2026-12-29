@@ -5734,3 +5734,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Authority: Http requires allow_external_effects (FullyAutomate MCP); authoring proof marks Http declared (zero network); static validation validates spec; live trial/replay sends. Playback rejects Http inside RunRecording subflows. Step schema/TS kind/icon/label/router-only updated.
 - Public test repo CI run `52624886663` on `22e158e` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: workflow recipe catalog, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, live VPS deployment validation.
+
+
+### Built-in workflow recipes and typed HTTP step (Dec 29 2026)
+
+- Added first-class `HumanStepKind::Http` (`meta.http` JSON HttpRequestSpec in human/http.rs): bounded method/url/header/body/timeout/size transport, template rendering from run variables, private-host refusal unless allowPrivate, response envelope stored in variable, no-browser HTTP workflows, subflow rejection, authority gate, declared-only authoring proof, schema/TS kind support.
+- Added `workflows/recipes.rs` catalog (RECIPE_CATALOG_VERSION 1) with `http_get_to_variable`, `http_api_request`, and `notify_only`, plus MCP `workflow_recipe_list` and `workflow_from_recipe` (static validation only, draft instantiation via existing pipeline; tool count 150). Secret recipe inputs remain placeholders.
+- Public test repo CI run `52634123548` on `1fb75e7` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
