@@ -1870,10 +1870,6 @@ fn register_downloads(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let files = Arc::clone(ctx);
     engine.register_fn(
         "extract_zip",
-        "state_get",
-        "state_set",
-        "state_delete",
-        "state_list",
         move |archive: &str, destination: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             if files.dry_run {
                 let mut map = Map::new();
@@ -2725,10 +2721,6 @@ fn register_documents(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let files = Arc::clone(ctx);
     engine.register_fn(
         "read_json",
-        "list_downloads",
-        "wait_for_download",
-        "verify_download",
-        "extract_zip",
         move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let target = resolve_sandboxed(&files.files_root, path)
                 .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
@@ -5233,6 +5225,14 @@ pub const RESERVED_IDENTIFIERS: &[&str] = &[
     "read_spreadsheet",
     "read_json_file",
     "read_json",
+    "list_downloads",
+    "wait_for_download",
+    "verify_download",
+    "extract_zip",
+    "state_get",
+    "state_set",
+    "state_delete",
+    "state_list",
     "write_json",
     "write_markdown",
     "write_spreadsheet",
