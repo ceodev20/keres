@@ -5679,3 +5679,12 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added `loop` mode `meta.loopMode=dom`: `containerSelector` + `itemSelector` (templates supported), optional `rowVar` (default `item`) and `maxItems` (cap 1000). The page is queried once at loop entry; each item binds `item`/`item_text`, `item_html`, `item_href`, `item_value`, `item_id`, `item_class`, and `loop_index`/`loop_first`/`loop_last`/`loop_count`. Empty collection skips the block; unmatched end fails honestly; works on Chromium, Gecko, and Camoufox through the shared Evaluate path.
 - Public test repo CI run `52495904564` on `08aca82` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Still not implemented: persisted structured replay traces, watch simulate/deliver queue mode, typed HTTP/OpenAPI step, local/file/polling trigger mesh, complete HITL/PWA approvals/auth handoff resume, environments/canary controls, product mocks/streaming observability, and VPS cloud runner.
+
+
+### Persisted replay traces and watch deliver mode (Dec 29 2026)
+
+- Added `tasks/trace.rs`: sanitized JSONL replay traces under `<tasks_dir>/traces/<execution_id>.trace.jsonl` with schema version, monotonic seq, timestamps, step index/total, status, bounded allowlisted summary, caps, and tolerant reads. RecordingRunner writes step/run events from the same allowlist as `scheduled_run_log_line` plus terminal run_finished/run_cancelled.
+- Added Tauri/MCP `task_attempt_trace(taskId, attemptId, limit, afterSeq)` (tool count 139); legacy attempts return `missing: true`.
+- Added `watch_test` `mode: deliver`: requires an armed watch, pauses supervisor, queues synthetic event via `tasks.queue_watch` on the watched page, records history, and resumes supervisor on queue failure; default `simulate` remains pure.
+- Public test repo CI run `52508236080` on `90505fb` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: local/file/polling trigger mesh, typed HTTP/OpenAPI step, complete PWA approvals/takeover/resume, environment/canary controls, product mocks/streaming channel UI, and VPS Always-On runner.
