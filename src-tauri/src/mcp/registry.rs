@@ -63,7 +63,7 @@ impl ToolError {
         if let Some(object) = data.as_object_mut() {
             object.insert(
                 "suggestedAction".to_string(),
-                Value::String(suggested_action(&error.code).to_string()),
+                Value::String(suggested_action(error.code).to_string()),
             );
         }
         Self {
@@ -81,7 +81,7 @@ impl ToolError {
         if let Some(object) = data.as_object_mut() {
             object.insert(
                 "suggestedAction".to_string(),
-                Value::String(suggested_action(&dto.code).to_string()),
+                Value::String(suggested_action(dto.code.as_str()).to_string()),
             );
         }
         Self {
