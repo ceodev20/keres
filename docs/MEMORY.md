@@ -5726,3 +5726,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added Advanced-tier `http_request` MCP tool (tool count 147): bounded GET/POST/PUT/PATCH/DELETE/HEAD, URL scheme validation, private/loopback denial unless `allowPrivate:true`, header/body/time/size caps, status+headers+bounded body. Intended as the generic API surface while workflow HTTP/OpenAPI steps remain future work.
 - Public test repo CI run `52590852192` on `44d5205` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
+
+
+### First-class HTTP workflow step (Dec 29 2026)
+
+- Added `human/http.rs` (`HttpRequestSpec`, bounded ureq execution) and `HumanStepKind::Http` (alias `httpRequest`, spec JSON in `meta.http`) with method/url/header/body template validation, private-host refusal unless allowPrivate, response envelope in variable (default http_response). HTTP-only recordings run without browser.
+- Authority: Http requires allow_external_effects (FullyAutomate MCP); authoring proof marks Http declared (zero network); static validation validates spec; live trial/replay sends. Playback rejects Http inside RunRecording subflows. Step schema/TS kind/icon/label/router-only updated.
+- Public test repo CI run `52624886663` on `22e158e` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: workflow recipe catalog, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, live VPS deployment validation.
