@@ -1568,6 +1568,109 @@ fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResu
     })))
 }
 
+fn handle_openapi_import(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if path.is_empty() {
+        return Err(ToolError::invalid_params(
+            "path is required (workspace-relative OpenAPI JSON)",
+        ));
+    }
+    let root = ctx.backend.workspace_files_root().ok_or_else(|| {
+        ToolError::from_keres(&KeresError::internal("workspace files are not available"))
+    })?;
+    let target = crate::agent::workspace::resolve_existing_file(&root, path)
+        .map_err(|error| ToolError::from_keres(&error))?;
+    let bytes = std::fs::read(&target)
+        .map_err(|_| ToolError::from_keres(&KeresError::storage("unable to read OpenAPI file")))?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(ToolError::invalid_params("OpenAPI file exceeds 2 MB"));
+    }
+    let spec: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| ToolError::invalid_params("OpenAPI file must be valid JSON"))?;
+    let version = spec.get("openapi").and_then(Value::as_str).unwrap_or("");
+    if !version.starts_with("3.") {
+        return Err(ToolError::invalid_params(
+            "only OpenAPI 3.x JSON is supported",
+        ));
+    }
+    let servers: Vec<String> = spec
+        .get("servers")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|s| s.get("url").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut operations = Vec::new();
+    if let Some(paths) = spec.get("paths").and_then(Value::as_object) {
+        for (route, item) in paths {
+            if operations.len() >= 200 {
+                break;
+            }
+            let Some(item) = item.as_object() else {
+                continue;
+            };
+            for method in ["get", "post", "put", "patch", "delete", "head"] {
+                let Some(op) = item.get(method) else {
+                    continue;
+                };
+                let operation_id = op
+                    .get("operationId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let summary = op
+                    .get("summary")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(240)
+                    .collect::<String>();
+                let header_names: Vec<String> = op
+                    .get("parameters")
+                    .and_then(Value::as_array)
+                    .map(|params| {
+                        params
+                            .iter()
+                            .filter_map(|p| {
+                                let loc = p.get("in").and_then(Value::as_str)?;
+                                (loc == "header")
+                                    .then(|| {
+                                        p.get("name").and_then(Value::as_str).map(str::to_string)
+                                    })
+                                    .flatten()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                operations.push(json!({
+                    "method": method.to_ascii_uppercase(),
+                    "path": route,
+                    "operationId": operation_id,
+                    "summary": summary,
+                    "headerParameters": header_names,
+                    "hasRequestBody": op.get("requestBody").is_some(),
+                }));
+            }
+        }
+    }
+    Ok(ToolCallResult::structured(&json!({
+        "path": path,
+        "title": spec.get("info").and_then(|i| i.get("title")).and_then(Value::as_str).unwrap_or(""),
+        "servers": servers,
+        "operations": operations,
+        "count": operations.len(),
+        "note": "Use http_request for each operation or author a Script step using http_request/http_get. No network was called during import.",
+    })))
+}
+
 fn handle_http_request(_ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
     use std::io::Read;
     let method = args
@@ -2356,6 +2459,13 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_network_requests,
         ),
         def(
+            "workflow_openapi_import",
+            "Parse a workspace-relative OpenAPI 3.x JSON file into bounded operation descriptors (method, path, operationId, summary, header parameters, body presence). Read-only; no network calls; rejects >2 MB/invalid specs.",
+            ToolTier::Standard,
+            object_schema(json!({ "path": prop_string("Workspace-relative OpenAPI JSON path.") }), &["path"]),
+            handle_openapi_import,
+        ),
+        def(
             "http_request",
             "Perform one bounded HTTP(S) API request (GET/POST/PUT/PATCH/DELETE/HEAD) with optional headers/body. Refuses loopback/private hosts unless allowPrivate=true; caps body/time/headers; returns status, bounded headers, bounded response body. Explicit network side effect.",
             ToolTier::Advanced,
@@ -2760,6 +2870,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 147);
+        assert_eq!(tiers.len(), 148);
     }
 }
