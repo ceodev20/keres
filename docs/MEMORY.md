@@ -5672,3 +5672,10 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Workflow playback now substitutes run variables in step `selector`, CSS `locator.selector`, and `frameSelector` before target resolution, enabling row-scoped selector templates without duplicated steps. Syntax: `[data-row="{{loop_index}}"]` etc.
 - Public test repo CI run `52486341501` on `5dcf6a6` passed all jobs. No installer release cut; v0.2.0 remains only release.
 - Remaining roadmap (still not implemented): first-class DOM for-each loop step kind, persisted structured replay traces, watch simulate/deliver queue mode, HTTP/OpenAPI typed step, local/file/polling trigger mesh, full HITL/PWA approvals and auth handoff resume, environments/canary deployment controls, product-level mocks/fixtures and streaming run observability, and VPS cloud runner.
+
+
+### First-class DOM collection loop (Dec 29 2026)
+
+- Added `loop` mode `meta.loopMode=dom`: `containerSelector` + `itemSelector` (templates supported), optional `rowVar` (default `item`) and `maxItems` (cap 1000). The page is queried once at loop entry; each item binds `item`/`item_text`, `item_html`, `item_href`, `item_value`, `item_id`, `item_class`, and `loop_index`/`loop_first`/`loop_last`/`loop_count`. Empty collection skips the block; unmatched end fails honestly; works on Chromium, Gecko, and Camoufox through the shared Evaluate path.
+- Public test repo CI run `52495904564` on `08aca82` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Still not implemented: persisted structured replay traces, watch simulate/deliver queue mode, typed HTTP/OpenAPI step, local/file/polling trigger mesh, complete HITL/PWA approvals/auth handoff resume, environments/canary controls, product mocks/streaming observability, and VPS cloud runner.
