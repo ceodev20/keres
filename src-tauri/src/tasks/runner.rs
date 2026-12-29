@@ -211,6 +211,18 @@ pub trait TaskRunner: Send + Sync {
         self.start_recording(recording_id, profile_override, agent_id)
     }
 
+    /// Resolves the workflow revision for one task attempt. Default keeps
+    /// the explicit pin; recording-aware runners apply workflow deployment
+    /// pointers for floating tasks.
+    fn resolve_workflow_revision(
+        &self,
+        _workflow_id: &str,
+        _task_id: &str,
+        explicit: Option<u32>,
+    ) -> Result<Option<u32>, KeresError> {
+        Ok(explicit)
+    }
+
     fn start_workflow_with_vars(
         &self,
         workflow_id: &str,
@@ -1156,6 +1168,16 @@ impl TaskRunner for RecordingRunner {
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         RecordingRunner::start_workflow(self, workflow_id, profile_override, agent_id)
+    }
+
+    fn resolve_workflow_revision(
+        &self,
+        workflow_id: &str,
+        task_id: &str,
+        explicit: Option<u32>,
+    ) -> Result<Option<u32>, KeresError> {
+        self.workflows
+            .resolve_deployment_revision(workflow_id, task_id, explicit)
     }
 
     fn start_workflow_with_vars(

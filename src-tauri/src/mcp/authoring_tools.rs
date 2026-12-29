@@ -50,6 +50,12 @@ fn h_capabilities(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, 
 authoring_handler!(h_workflow_revisions, "workflow_revisions");
 authoring_handler!(h_workflow_get_revision, "workflow_get_revision");
 authoring_handler!(h_workflow_rollback, "workflow_rollback");
+authoring_handler!(h_workflow_deployment_get, "workflow_deployment_get");
+authoring_handler!(h_workflow_deployment_set, "workflow_deployment_set");
+authoring_handler!(
+    h_workflow_deployment_rollback,
+    "workflow_deployment_rollback"
+);
 authoring_handler!(h_workflow_export, "workflow_export");
 authoring_handler!(h_workflow_import, "workflow_import");
 authoring_handler!(h_workflow_delete, "workflow_delete");
@@ -260,6 +266,42 @@ pub fn tools() -> Vec<ToolDef> {
                 &["workflowId", "revision"],
             ),
             h_workflow_rollback,
+        ),
+        tool(
+            "workflow_deployment_get",
+            "Read a workflow's deployment pointers (environment, stable revision, canary revision/percent). Floating tasks resolve these; pinned tasks ignore them.",
+            ToolTier::Standard,
+            schema(json!({ "workflowId": arg("Workflow id.") }), &["workflowId"]),
+            h_workflow_deployment_get,
+        ),
+        tool(
+            "workflow_deployment_set",
+            "Set deployment pointers for a workflow: stableRevision, canaryRevision, canaryPercent (0-100), environment. Canary assignment is deterministic per task id; pinned tasks never enter canary.",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "workflowId": arg("Workflow id."),
+                    "environment": arg("Deployment environment label (default production)."),
+                    "stableRevision": { "type": ["integer", "null"], "minimum": 1 },
+                    "canaryRevision": { "type": ["integer", "null"], "minimum": 1 },
+                    "canaryPercent": { "type": "integer", "minimum": 0, "maximum": 100 }
+                }),
+                &["workflowId"],
+            ),
+            h_workflow_deployment_set,
+        ),
+        tool(
+            "workflow_deployment_rollback",
+            "Point a workflow's deployment stable revision at an existing revision and clear canary. Future floating runs use it; pinned tasks and existing attempts are unchanged.",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "workflowId": arg("Workflow id."),
+                    "revision": { "type": "integer", "minimum": 1 }
+                }),
+                &["workflowId", "revision"],
+            ),
+            h_workflow_deployment_rollback,
         ),
         tool(
             "workflow_export",
@@ -941,6 +983,9 @@ pub fn tool_requires_workflow_authoring(name: &str) -> bool {
                 "workflow_revisions"
                     | "workflow_get_revision"
                     | "workflow_rollback"
+                    | "workflow_deployment_get"
+                    | "workflow_deployment_set"
+                    | "workflow_deployment_rollback"
                     | "workflow_export"
                     | "workflow_diff"
                     | "workflow_create"

@@ -32,6 +32,48 @@ impl WorkflowStore {
         &self.dir
     }
 
+    pub fn load_deployment(
+        &self,
+        id: &str,
+    ) -> Result<super::deployment::WorkflowDeployment, KeresError> {
+        validate_workflow_id(id)?;
+        super::deployment::load(&self.dir, id)
+    }
+
+    pub fn save_deployment(
+        &self,
+        id: &str,
+        deployment: &super::deployment::WorkflowDeployment,
+    ) -> Result<(), KeresError> {
+        validate_workflow_id(id)?;
+        super::deployment::save(&self.dir, id, deployment)
+    }
+
+    /// Resolves a floating task's effective revision using deployment pointers;
+    /// explicit task pins always win.
+    pub fn resolve_deployment_revision(
+        &self,
+        id: &str,
+        task_id: &str,
+        explicit: Option<u32>,
+    ) -> Result<Option<u32>, KeresError> {
+        if explicit.is_some() {
+            return Ok(explicit);
+        }
+        let current = self.load(id)?.revision;
+        let deployment = self.load_deployment(id)?;
+        if deployment.stable_revision.is_none() && deployment.canary_revision.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(super::deployment::resolve_revision(
+            id,
+            task_id,
+            current,
+            &deployment,
+            None,
+        )))
+    }
+
     fn workflow_dir(&self, id: &str) -> Result<PathBuf, KeresError> {
         validate_workflow_id(id)?;
         Ok(self.dir.join(id))

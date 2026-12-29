@@ -307,6 +307,9 @@ impl WorkflowAuthoring {
             "workflow_revisions" => self.workflow_revisions(args),
             "workflow_get_revision" => self.workflow_get_revision(args),
             "workflow_rollback" => self.workflow_rollback(args, ctx),
+            "workflow_deployment_get" => self.workflow_deployment_get(args),
+            "workflow_deployment_set" => self.workflow_deployment_set(args),
+            "workflow_deployment_rollback" => self.workflow_deployment_rollback(args),
             "workflow_export" => self.export_workflow(args),
             "workflow_import" => self.import_workflow(args, ctx),
             "workflow_delete" => self.delete_workflow(args),
@@ -520,6 +523,106 @@ impl WorkflowAuthoring {
             "workflow": redact_workflow(restored),
             "fromRevision": current.revision,
             "rolledBackTo": revision,
+        }))
+    }
+
+    fn workflow_deployment_get(&self, args: Value) -> Result<Value, KeresError> {
+        let id = required_str(&args, "workflowId")?;
+        let workflow = self.workflows.load(id)?;
+        let deployment = self.workflows.load_deployment(id)?;
+        Ok(json!({
+            "workflowId": id,
+            "currentRevision": workflow.revision,
+            "deployment": deployment,
+        }))
+    }
+
+    fn workflow_deployment_set(&self, args: Value) -> Result<Value, KeresError> {
+        let id = required_str(&args, "workflowId")?;
+        let current = self.workflows.load(id)?;
+        let revisions = self.workflows.list_revisions(id)?;
+        let known = |rev: u32| rev == current.revision || revisions.contains(&rev);
+        let mut deployment = self.workflows.load_deployment(id)?;
+        if let Some(env) = args.get("environment").and_then(Value::as_str) {
+            let env = env.trim();
+            if env.is_empty() || env.len() > 64 || env.chars().any(char::is_control) {
+                return Err(invalid("environment must be 1-64 printable characters"));
+            }
+            deployment.environment = env.to_string();
+        }
+        if let Some(value) = args.get("stableRevision") {
+            if value.is_null() {
+                deployment.stable_revision = None;
+            } else {
+                let rev = value
+                    .as_u64()
+                    .ok_or_else(|| invalid("stableRevision must be an integer"))?
+                    as u32;
+                if !known(rev) {
+                    return Err(invalid(format!("workflow revision {rev} was not found")));
+                }
+                deployment.stable_revision = Some(rev);
+            }
+        }
+        if let Some(value) = args.get("canaryRevision") {
+            if value.is_null() {
+                deployment.canary_revision = None;
+            } else {
+                let rev = value
+                    .as_u64()
+                    .ok_or_else(|| invalid("canaryRevision must be an integer"))?
+                    as u32;
+                if !known(rev) {
+                    return Err(invalid(format!("workflow revision {rev} was not found")));
+                }
+                deployment.canary_revision = Some(rev);
+            }
+        }
+        if let Some(percent) = args.get("canaryPercent") {
+            let pct = percent
+                .as_u64()
+                .ok_or_else(|| invalid("canaryPercent must be an integer"))?;
+            if pct > 100 {
+                return Err(invalid("canaryPercent must be between 0 and 100"));
+            }
+            deployment.canary_percent = pct as u8;
+        }
+        if deployment.canary_revision.is_none() {
+            deployment.canary_percent = 0;
+        }
+        deployment.updated_at_ms = crate::runtime::model::now_millis();
+        self.workflows.save_deployment(id, &deployment)?;
+        Ok(json!({
+            "workflowId": id,
+            "currentRevision": current.revision,
+            "deployment": deployment,
+        }))
+    }
+
+    fn workflow_deployment_rollback(&self, args: Value) -> Result<Value, KeresError> {
+        let id = required_str(&args, "workflowId")?;
+        let revision = args
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| invalid("revision is required"))? as u32;
+        let current = self.workflows.load(id)?;
+        let revisions = self.workflows.list_revisions(id)?;
+        if revision != current.revision && !revisions.contains(&revision) {
+            return Err(invalid(format!(
+                "workflow revision {revision} was not found"
+            )));
+        }
+        let mut deployment = self.workflows.load_deployment(id)?;
+        deployment.stable_revision = Some(revision);
+        deployment.canary_revision = None;
+        deployment.canary_percent = 0;
+        deployment.updated_at_ms = crate::runtime::model::now_millis();
+        self.workflows.save_deployment(id, &deployment)?;
+        Ok(json!({
+            "workflowId": id,
+            "currentRevision": current.revision,
+            "deployment": deployment,
+            "note": "Future floating task runs resolve the restored stable revision; pinned tasks and existing attempts are unchanged.",
         }))
     }
 

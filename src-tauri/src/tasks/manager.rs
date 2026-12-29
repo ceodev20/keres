@@ -1484,13 +1484,18 @@ impl TaskManager {
         }
         let has_vars = !definition.watches.is_empty() || has_event_vars;
         let started = if let Some(workflow_id) = workflow_id {
+            let resolved_revision = self.runner.resolve_workflow_revision(
+                workflow_id,
+                &definition.id,
+                definition.workflow_revision,
+            )?;
             self.runner.start_workflow_with_vars(
                 workflow_id,
                 watch_profile,
                 replay_agent,
                 &watch_vars,
                 entry.replay_target.as_ref(),
-                definition.workflow_revision,
+                resolved_revision,
             )
         } else if let Some(recording_id) = recording_id {
             if has_vars {
