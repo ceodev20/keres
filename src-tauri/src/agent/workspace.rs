@@ -547,6 +547,203 @@ pub fn wait_for_download(
     }
 }
 
+/// Verifies a completed browser download inside the workspace sandbox and
+/// returns a receipt with size, SHA-256 and modified time.
+pub fn verify_download(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<serde_json::Value, KeresError> {
+    let normalized = relative_path.trim().replace('\\', "/");
+    if !normalized.starts_with("Downloads/") {
+        return Err(KeresError::invalid_argument(
+            "downloads must be referenced inside Downloads/",
+        ));
+    }
+    let target = resolve_existing_file(workspace_root, &normalized)?;
+    let metadata = std::fs::symlink_metadata(&target)
+        .map_err(|_| KeresError::storage("unable to inspect download"))?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() || is_windows_reparse(&metadata) {
+        return Err(KeresError::invalid_argument(
+            "download path is not a regular workspace file",
+        ));
+    }
+    use sha2::{Digest, Sha256};
+    let bytes =
+        std::fs::read(&target).map_err(|_| KeresError::storage("unable to read download"))?;
+    let digest = Sha256::digest(&bytes);
+    let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "relativePath": normalized,
+        "name": name,
+        "size": metadata.len(),
+        "sha256": sha256,
+        "modifiedMs": modified_ms(&metadata),
+        "verified": true,
+    }))
+}
+
+/// Safely extracts a workspace ZIP into a workspace folder. Refuses absolute
+/// paths, traversal, symlinks, encrypted entries, and oversized archives.
+pub fn extract_zip_safe(
+    workspace_root: &Path,
+    archive_rel: &str,
+    dest_rel: &str,
+) -> Result<serde_json::Value, KeresError> {
+    const MAX_ENTRIES: usize = 2_000;
+    const MAX_ENTRY_BYTES: u64 = 200 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+    let archive_path = resolve_existing_file(workspace_root, archive_rel)?;
+    let dest = resolve_sandboxed(workspace_root, dest_rel)?;
+    std::fs::create_dir_all(&dest)
+        .map_err(|_| KeresError::storage("unable to create extraction folder"))?;
+    let file = std::fs::File::open(&archive_path)
+        .map_err(|_| KeresError::storage("unable to open archive"))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|error| KeresError::invalid_argument(format!("invalid zip archive: {error}")))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(KeresError::invalid_argument(
+            "zip archive has too many entries",
+        ));
+    }
+    let mut total: u64 = 0;
+    let mut extracted = Vec::new();
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).map_err(|error| {
+            KeresError::invalid_argument(format!("unreadable zip entry: {error}"))
+        })?;
+        let name = entry
+            .enclosed_name()
+            .ok_or_else(|| KeresError::invalid_argument("zip entry escapes the extraction folder"))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if name.is_empty() || name.starts_with('/') || name.contains(':') {
+            return Err(KeresError::invalid_argument(
+                "zip entry path is not allowed",
+            ));
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if (mode & 0o170000) == 0o120000 {
+                continue;
+            }
+        }
+        let relative = format!("{}/{}", dest_rel.trim_end_matches('/'), name);
+        let out = resolve_sandboxed(workspace_root, &relative)?;
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out)
+                .map_err(|_| KeresError::storage("unable to create extracted folder"))?;
+            continue;
+        }
+        if entry.size() > MAX_ENTRY_BYTES {
+            return Err(KeresError::invalid_argument("zip entry is too large"));
+        }
+        total = total.saturating_add(entry.size());
+        if total > MAX_TOTAL_BYTES {
+            return Err(KeresError::invalid_argument(
+                "zip archive expands beyond the size limit",
+            ));
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|_| KeresError::storage("unable to create extracted folder"))?;
+        }
+        let mut target = std::fs::File::create(&out)
+            .map_err(|_| KeresError::storage("unable to write extracted file"))?;
+        std::io::copy(&mut entry, &mut target)
+            .map_err(|_| KeresError::storage("unable to extract zip entry"))?;
+        extracted.push(relative);
+    }
+    Ok(serde_json::json!({
+        "archive": archive_rel,
+        "destination": dest_rel,
+        "files": extracted,
+        "count": extracted.len(),
+    }))
+}
+
+/// Durable per-workspace workflow/script state (JSON object, capped 2 MiB).
+/// Keys are short identifiers; values are JSON. Writes are atomic.
+fn state_path(workspace_root: &Path) -> PathBuf {
+    workspace_root.join("workflow_state.json")
+}
+
+fn read_state_map(
+    workspace_root: &Path,
+) -> Result<serde_json::Map<String, serde_json::Value>, KeresError> {
+    let path = state_path(workspace_root);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(serde_json::Map::new())
+        }
+        Err(_) => return Err(KeresError::storage("unable to read workflow state")),
+    };
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(map)) => Ok(map),
+        _ => Err(KeresError::storage("workflow state is unreadable")),
+    }
+}
+
+fn write_state_map(
+    workspace_root: &Path,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), KeresError> {
+    const MAX_STATE_BYTES: usize = 2 * 1024 * 1024;
+    let bytes = serde_json::to_vec_pretty(&serde_json::Value::Object(map.clone()))
+        .map_err(|_| KeresError::storage("unable to encode workflow state"))?;
+    if bytes.len() > MAX_STATE_BYTES {
+        return Err(KeresError::invalid_argument(
+            "workflow state exceeds the 2 MiB limit",
+        ));
+    }
+    crate::storage::atomic_write(&state_path(workspace_root), &bytes)
+}
+
+fn validate_state_key(key: &str) -> Result<String, KeresError> {
+    let key = key.trim();
+    if key.is_empty() || key.len() > 128 || key.chars().any(|c| c.is_control()) {
+        return Err(KeresError::invalid_argument(
+            "state key must be 1-128 printable characters",
+        ));
+    }
+    Ok(key.to_string())
+}
+
+pub fn state_get(workspace_root: &Path, key: &str) -> Result<serde_json::Value, KeresError> {
+    let key = validate_state_key(key)?;
+    Ok(read_state_map(workspace_root)?
+        .remove(&key)
+        .unwrap_or(serde_json::Value::Null))
+}
+
+pub fn state_set(
+    workspace_root: &Path,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), KeresError> {
+    let key = validate_state_key(key)?;
+    let mut map = read_state_map(workspace_root)?;
+    map.insert(key, value);
+    write_state_map(workspace_root, &map)
+}
+
+pub fn state_delete(workspace_root: &Path, key: &str) -> Result<bool, KeresError> {
+    let key = validate_state_key(key)?;
+    let mut map = read_state_map(workspace_root)?;
+    let removed = map.remove(&key).is_some();
+    if removed {
+        write_state_map(workspace_root, &map)?;
+    }
+    Ok(removed)
+}
+
+pub fn state_list(workspace_root: &Path) -> Result<serde_json::Value, KeresError> {
+    Ok(serde_json::Value::Object(read_state_map(workspace_root)?))
+}
+
 // --- files -------------------------------------------------------------------
 
 /// Lists entries under a (sub)directory of the sandbox, capped.

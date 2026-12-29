@@ -1735,6 +1735,8 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
     });
 
     register_files(&mut engine, &ctx);
+    register_downloads(&mut engine, &ctx);
+    register_state(&mut engine, &ctx);
     register_data(&mut engine);
     register_documents(&mut engine, &ctx);
     register_images(&mut engine, &ctx);
@@ -1752,6 +1754,139 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
     register_system(&mut engine);
     register_keres(&mut engine, &ctx);
     engine
+}
+
+/// Durable workflow state primitives (workspace-scoped JSON KV, 2 MiB cap).
+fn register_state(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "state_get",
+        move |key: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let value = crate::agent::workspace::state_get(&files.files_root, key)
+                .map_err(|error| runtime_error(error.message))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "state_set",
+        move |key: &str, value: Dynamic| -> Result<bool, Box<EvalAltResult>> {
+            if files.dry_run {
+                return Ok(true);
+            }
+            let json = dynamic_to_json(value).map_err(runtime_error)?;
+            crate::agent::workspace::state_set(&files.files_root, key, json)
+                .map_err(|error| runtime_error(error.message))?;
+            Ok(true)
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "state_delete",
+        move |key: &str| -> Result<bool, Box<EvalAltResult>> {
+            if files.dry_run {
+                return Ok(true);
+            }
+            crate::agent::workspace::state_delete(&files.files_root, key)
+                .map_err(|error| runtime_error(error.message))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "state_list",
+        move || -> Result<Dynamic, Box<EvalAltResult>> {
+            let value = crate::agent::workspace::state_list(&files.files_root)
+                .map_err(|error| runtime_error(error.message))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+}
+
+/// Trusted download primitives over the workspace Downloads folder. They are
+/// engine-neutral (Chromium/Gecko/Camoufox all route downloads there) and
+/// never expose host paths.
+fn register_downloads(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn("list_downloads", move || -> Dynamic {
+        let items = crate::agent::workspace::list_downloads(&files.files_root);
+        Dynamic::from(
+            items
+                .into_iter()
+                .filter_map(|item| serde_json::to_value(item).ok())
+                .map(|value| json_to_dynamic(&value))
+                .collect::<Vec<Dynamic>>(),
+        )
+    });
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "wait_for_download",
+        move |filename_contains: &str, timeout_ms: i64| -> Result<Dynamic, Box<EvalAltResult>> {
+            if files.dry_run {
+                return Ok(Dynamic::from(Map::new()));
+            }
+            let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 120_000) as u64);
+            let file = crate::agent::workspace::wait_for_download(
+                &files.files_root,
+                0,
+                Some(filename_contains),
+                timeout,
+            )
+            .map_err(runtime_error)?;
+            let value = serde_json::to_value(file).map_err(|e| runtime_error(e.to_string()))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "wait_for_download",
+        move |filename_contains: &str,
+              since_ms: i64,
+              timeout_ms: i64|
+              -> Result<Dynamic, Box<EvalAltResult>> {
+            if files.dry_run {
+                return Ok(Dynamic::from(Map::new()));
+            }
+            let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 120_000) as u64);
+            let file = crate::agent::workspace::wait_for_download(
+                &files.files_root,
+                since_ms.max(0) as u64,
+                Some(filename_contains),
+                timeout,
+            )
+            .map_err(runtime_error)?;
+            let value = serde_json::to_value(file).map_err(|e| runtime_error(e.to_string()))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "verify_download",
+        move |relative_path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let value = crate::agent::workspace::verify_download(&files.files_root, relative_path)
+                .map_err(|error| runtime_error(error.message))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "extract_zip",
+        "state_get",
+        "state_set",
+        "state_delete",
+        "state_list",
+        move |archive: &str, destination: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            if files.dry_run {
+                let mut map = Map::new();
+                map.insert(ident("dryRun"), Dynamic::from(true));
+                map.insert(ident("count"), Dynamic::from(0_i64));
+                return Ok(Dynamic::from(map));
+            }
+            let value =
+                crate::agent::workspace::extract_zip_safe(&files.files_root, archive, destination)
+                    .map_err(|error| runtime_error(error.message))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
 }
 
 /// File primitives: everything resolves under the script root, traversal
@@ -2590,6 +2725,10 @@ fn register_documents(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let files = Arc::clone(ctx);
     engine.register_fn(
         "read_json",
+        "list_downloads",
+        "wait_for_download",
+        "verify_download",
+        "extract_zip",
         move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let target = resolve_sandboxed(&files.files_root, path)
                 .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
