@@ -61,6 +61,9 @@ authoring_handler!(h_workflow_job_cancel, "workflow_job_cancel");
 authoring_handler!(h_operation_status, "operation_status");
 authoring_handler!(h_operation_result, "operation_result");
 authoring_handler!(h_operation_cancel, "operation_cancel");
+authoring_handler!(h_watch_refresh, "watch_refresh");
+authoring_handler!(h_watch_restore, "watch_restore");
+authoring_handler!(h_watch_reset_baseline, "watch_reset_baseline");
 authoring_handler!(h_draft_list, "workflow_draft_list");
 authoring_handler!(h_draft_get, "workflow_draft_get");
 authoring_handler!(h_draft_begin, "workflow_draft_begin");
@@ -792,6 +795,27 @@ pub fn tools() -> Vec<ToolDef> {
             ToolTier::Standard,
             schema(json!({ "taskId": arg("Task id.") }), &["taskId"]),
             h_watch_resume,
+        ),
+        tool(
+            "watch_refresh",
+            "Reload the watched page now and diff against the previous baseline. Returns the current watch status.",
+            ToolTier::Standard,
+            schema(json!({ "taskId": arg("Task id.") }), &["taskId"]),
+            h_watch_refresh,
+        ),
+        tool(
+            "watch_restore",
+            "Return the watch task tab to the configured watched URL and reinstall the observer.",
+            ToolTier::Standard,
+            schema(json!({ "taskId": arg("Task id.") }), &["taskId"]),
+            h_watch_restore,
+        ),
+        tool(
+            "watch_reset_baseline",
+            "Reinstall the watch observer and replace the baseline with the current page contents (does not emit items).",
+            ToolTier::Standard,
+            schema(json!({ "taskId": arg("Task id.") }), &["taskId"]),
+            h_watch_reset_baseline,
         ),
         tool(
             "watch_test",

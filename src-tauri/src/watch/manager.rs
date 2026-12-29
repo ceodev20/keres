@@ -1848,6 +1848,62 @@ impl WatchManager {
         events
     }
 
+    pub fn refresh(&self, task_id: &str) -> Result<WatchStatus, KeresError> {
+        self.check_now(task_id)
+    }
+
+    pub fn restore(&self, task_id: &str) -> Result<WatchStatus, KeresError> {
+        let Some(runtime) = self.runtime(task_id) else {
+            return self.status(task_id);
+        };
+        {
+            let mut runtime = runtime.lock().expect("watch runtime lock");
+            self.restore_watch_page(task_id, &mut runtime)?;
+            runtime.state.phase = WatchPhase::Armed;
+            runtime.state.last_error.clear();
+            runtime.state.updated_at_ms = crate::runtime::model::now_millis();
+            let _ = self.store.save(&runtime.state);
+        }
+        self.status(task_id)
+    }
+
+    pub fn reset_baseline(&self, task_id: &str) -> Result<WatchStatus, KeresError> {
+        let Some(runtime) = self.runtime(task_id) else {
+            return self.status(task_id);
+        };
+        {
+            let mut runtime = runtime.lock().expect("watch runtime lock");
+            self.evaluate(
+                &runtime.handle.session_id,
+                &runtime.handle.page_id,
+                supervisor::shutdown_script(),
+            )
+            .ok();
+            self.install(task_id, &runtime.handle, &runtime.watches)?;
+            let snapshot = self.snapshot_rules(&runtime.handle).unwrap_or_default();
+            let primary_id = watcher_id_for(task_id, runtime.primary());
+            let item_count = snapshot
+                .get(&primary_id)
+                .map(|rule| rule.items.len() as u64)
+                .unwrap_or(0);
+            runtime.snapshot = snapshot;
+            runtime.snapshot_ready = true;
+            runtime.reload_installed = true;
+            runtime.last_install_check = crate::runtime::model::now_millis();
+            runtime.state.item_count = item_count;
+            runtime.state.last_diff_count = 0;
+            runtime.state.last_error.clear();
+            runtime.state.phase = if runtime.state.paused {
+                WatchPhase::Paused
+            } else {
+                WatchPhase::Armed
+            };
+            runtime.state.updated_at_ms = crate::runtime::model::now_millis();
+            let _ = self.store.save(&runtime.state);
+        }
+        self.status(task_id)
+    }
+
     pub fn check_now(&self, task_id: &str) -> Result<WatchStatus, KeresError> {
         let Some(runtime) = self.runtime(task_id) else {
             return self.status(task_id);

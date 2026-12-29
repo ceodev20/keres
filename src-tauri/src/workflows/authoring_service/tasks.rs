@@ -133,6 +133,15 @@ impl WorkflowAuthoring {
             "watch_resume" => {
                 Ok(json!({ "watch": self.watches.resume(required_str(&args, "taskId")?)? }))
             }
+            "watch_refresh" => {
+                Ok(json!({ "watch": self.watches.refresh(required_str(&args, "taskId")?)? }))
+            }
+            "watch_restore" => {
+                Ok(json!({ "watch": self.watches.restore(required_str(&args, "taskId")?)? }))
+            }
+            "watch_reset_baseline" => {
+                Ok(json!({ "watch": self.watches.reset_baseline(required_str(&args, "taskId")?)? }))
+            }
             "watch_test" => {
                 Ok(json!({ "watch": self.watches.test(required_str(&args, "taskId")?)? }))
             }
