@@ -18,6 +18,7 @@ pub mod delivery;
 pub mod events;
 #[cfg(test)]
 mod live;
+pub mod local_triggers;
 pub mod manager;
 pub mod model;
 pub mod runner;

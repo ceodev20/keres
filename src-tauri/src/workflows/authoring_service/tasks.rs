@@ -141,6 +141,38 @@ impl WorkflowAuthoring {
             "watch_resume" => {
                 Ok(json!({ "watch": self.watches.resume(required_str(&args, "taskId")?)? }))
             }
+            "local_trigger_list" => Ok(crate::tasks::local_triggers::list(&self.storage.tasks_dir)),
+            "local_trigger_create" => {
+                let task_id = required_str(&args, "taskId")?;
+                self.tasks.get(task_id)?;
+                let trigger = crate::tasks::local_triggers::create(
+                    &self.storage.tasks_dir,
+                    &self.storage.data_dir,
+                    args.get("name").and_then(Value::as_str).unwrap_or(""),
+                    task_id,
+                    args.get("kind").and_then(Value::as_str).unwrap_or("file"),
+                    args.get("path").and_then(Value::as_str),
+                    args.get("url").and_then(Value::as_str),
+                    args.get("intervalMs").and_then(Value::as_u64),
+                )?;
+                Ok(json!({ "trigger": trigger }))
+            }
+            "local_trigger_delete" => {
+                let id = required_str(&args, "triggerId")?;
+                Ok(
+                    json!({ "deleted": crate::tasks::local_triggers::delete(&self.storage.tasks_dir, id)? }),
+                )
+            }
+            "local_trigger_set_enabled" => {
+                let id = required_str(&args, "triggerId")?;
+                let active = args.get("active").and_then(Value::as_bool).unwrap_or(true);
+                let trigger =
+                    crate::tasks::local_triggers::set_active(&self.storage.tasks_dir, id, active)?;
+                match trigger {
+                    Some(trigger) => Ok(json!({ "trigger": trigger })),
+                    None => Err(invalid(format!("local trigger '{id}' was not found"))),
+                }
+            }
             "watch_refresh" => {
                 Ok(json!({ "watch": self.watches.refresh(required_str(&args, "taskId")?)? }))
             }

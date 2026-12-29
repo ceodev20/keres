@@ -79,6 +79,7 @@ struct RunningAttempt {
 struct Inner {
     queue: Vec<QueuedEntry>,
     running: Vec<RunningAttempt>,
+    last_local_trigger_scan_ms: u64,
     /// task_id → wall-clock instant when a RETRYING task may requeue.
     retry_at: HashMap<String, u64>,
     /// Last scheduler scan (wall clock). Scans run every
@@ -1320,6 +1321,39 @@ impl TaskManager {
             if due_scan && self.schedule_scan_enabled() {
                 if let Err(error) = self.scan_schedules(now) {
                     log::warn!("schedule scan failed: {error}");
+                }
+            }
+            // Local file/poll triggers reuse the existing event admission path.
+            let due_local = {
+                let mut inner = self.lock();
+                if now.saturating_sub(inner.last_local_trigger_scan_ms) >= 3_000 {
+                    inner.last_local_trigger_scan_ms = now;
+                    true
+                } else {
+                    false
+                }
+            };
+            if due_local {
+                let tasks_dir = self.store.tasks_dir().to_path_buf();
+                let workspace_root = tasks_dir
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+                    .unwrap_or_else(|| tasks_dir.clone());
+                let events = crate::tasks::local_triggers::poll(&tasks_dir, &workspace_root, now);
+                for event in events {
+                    if let Err(error) = self.queue_event(
+                        &event.task_id,
+                        &event.trigger_id,
+                        &event.event_id,
+                        &event.vars,
+                    ) {
+                        log::warn!(
+                            "local trigger {} could not queue task {}: {}",
+                            event.trigger_id,
+                            event.task_id,
+                            error.message
+                        );
+                    }
                 }
             }
 

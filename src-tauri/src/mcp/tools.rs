@@ -2609,6 +2609,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 142);
+        assert_eq!(tiers.len(), 146);
     }
 }

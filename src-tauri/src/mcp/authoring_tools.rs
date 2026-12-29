@@ -71,6 +71,10 @@ authoring_handler!(h_operation_cancel, "operation_cancel");
 authoring_handler!(h_watch_refresh, "watch_refresh");
 authoring_handler!(h_watch_restore, "watch_restore");
 authoring_handler!(h_watch_reset_baseline, "watch_reset_baseline");
+authoring_handler!(h_local_trigger_list, "local_trigger_list");
+authoring_handler!(h_local_trigger_create, "local_trigger_create");
+authoring_handler!(h_local_trigger_delete, "local_trigger_delete");
+authoring_handler!(h_local_trigger_set_enabled, "local_trigger_set_enabled");
 authoring_handler!(h_draft_list, "workflow_draft_list");
 authoring_handler!(h_draft_get, "workflow_draft_get");
 authoring_handler!(h_draft_begin, "workflow_draft_begin");
@@ -890,6 +894,47 @@ pub fn tools() -> Vec<ToolDef> {
             h_watch_reset_baseline,
         ),
         tool(
+            "local_trigger_list",
+            "List workspace-local file/poll triggers. These run while Keres is open and queue their bound task through the normal event admission path.",
+            ToolTier::Standard,
+            schema(json!({}), &[]),
+            h_local_trigger_list,
+        ),
+        tool(
+            "local_trigger_create",
+            "Create a local trigger bound to a task: kind=file with workspace-relative path, or kind=poll with http(s) url and intervalMs (5s-24h). Emits trigger.* variables on change.",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "taskId": arg("Task id."),
+                    "name": arg("Trigger name."),
+                    "kind": { "type": "string", "enum": ["file", "poll"] },
+                    "path": arg("Workspace-relative file path (file kind)."),
+                    "url": arg("http(s) URL (poll kind)."),
+                    "intervalMs": { "type": "integer", "minimum": 5000, "maximum": 86400000 }
+                }),
+                &["taskId", "kind"],
+            ),
+            h_local_trigger_create,
+        ),
+        tool(
+            "local_trigger_delete",
+            "Delete a workspace-local trigger by id.",
+            ToolTier::Standard,
+            schema(json!({ "triggerId": arg("Local trigger id.") }), &["triggerId"]),
+            h_local_trigger_delete,
+        ),
+        tool(
+            "local_trigger_set_enabled",
+            "Enable or disable a workspace-local trigger. Re-enabling resets its baseline so old changes do not fire immediately.",
+            ToolTier::Standard,
+            schema(
+                json!({ "triggerId": arg("Local trigger id."), "active": { "type": "boolean" } }),
+                &["triggerId", "active"],
+            ),
+            h_local_trigger_set_enabled,
+        ),
+        tool(
             "watch_test",
             "Run a one-shot watch test and report the detected event.",
             ToolTier::Standard,
@@ -978,6 +1023,7 @@ pub fn tool_requires_workflow_authoring(name: &str) -> bool {
             || name.starts_with("watch_")
             || name.starts_with("workspace_file_")
             || name.starts_with("operation_")
+            || name.starts_with("local_trigger_")
             || matches!(
                 name,
                 "workflow_revisions"
