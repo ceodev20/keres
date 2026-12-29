@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::errors::KeresError;
 use crate::human::http::HttpRequestSpec;
-use crate::human::recording::{HumanStep, HumanStepKind};
+use crate::human::recording::HumanStep;
 use crate::workflows::model::WorkflowVariable;
 
 pub const RECIPE_CATALOG_VERSION: u32 = 1;
