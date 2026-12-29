@@ -1667,7 +1667,7 @@ fn handle_http_request(_ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallRe
     } else {
         request.call()
     };
-    let (status, mut response) = match response {
+    let (status, response) = match response {
         Ok(resp) => (resp.status(), resp),
         Err(ureq::Error::Status(code, resp)) => (code, resp),
         Err(ureq::Error::Transport(transport)) => {
