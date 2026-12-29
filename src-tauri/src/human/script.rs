@@ -4681,10 +4681,6 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let browser = Arc::clone(ctx);
     engine.register_fn(
         "browser_click",
-        "browser_get_html_or_empty",
-        "browser_exists",
-        "browser_query_all",
-        "browser_query",
         move |selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let guard = Arc::clone(&browser);
             if !guard.browser_effects {
@@ -4887,8 +4883,6 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
         },
     );
 }
-
-/// System primitives: wall clock and date formatting.
 
 fn register_browser_queries(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let browser = Arc::clone(ctx);
@@ -5371,6 +5365,10 @@ pub const RESERVED_IDENTIFIERS: &[&str] = &[
     "browser_cookies",
     "browser_fetch",
     "browser_click",
+    "browser_query",
+    "browser_query_all",
+    "browser_exists",
+    "browser_get_html_or_empty",
     "browser_click_text",
     "browser_fill",
     "browser_type",
