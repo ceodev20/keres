@@ -1,4 +1,5 @@
 pub mod capture;
+pub mod http;
 #[cfg(test)]
 pub mod live_smoke;
 pub mod mcp_capture;

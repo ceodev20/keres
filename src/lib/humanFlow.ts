@@ -79,6 +79,7 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   script: "Smart step",
   runRecording: "Run another recording",
   notify: "Send an alert",
+  http: "HTTP request",
 };
 
 /**
@@ -197,7 +198,7 @@ export const LEGACY_HIDDEN_KINDS: HumanStepKind[] = ["read", "write", "delete", 
 
 /** Steps that have a dedicated router card and never appear in the generic
  * manual picker (their fields are not expressible as a plain form). */
-export const ROUTER_ONLY_KINDS: HumanStepKind[] = ["notify"];
+export const ROUTER_ONLY_KINDS: HumanStepKind[] = ["notify", "http"];
 
 /**
  * Every variable name a recording makes available: step variables plus

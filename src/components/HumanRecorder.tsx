@@ -23,6 +23,7 @@ import {
   Pause,
   Pencil,
   Play,
+  Globe,
   Plus,
   Repeat,
   RotateCcw,
@@ -173,6 +174,7 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   script: ScrollText,
   runRecording: Layers,
   notify: Bell,
+  http: Globe,
 };
 
 /** One-line preview for the step list — newlines become ⏎, long text cuts. */

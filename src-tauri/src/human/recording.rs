@@ -429,6 +429,9 @@ pub enum HumanStepKind {
     /// Send a deterministic alert to Keres or a connected app.
     #[serde(alias = "alert")]
     Notify,
+    /// Deterministic direct HTTP request (typed spec in `meta["http"]`).
+    #[serde(alias = "httpRequest")]
+    Http,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -495,6 +498,7 @@ impl HumanRecording {
                     | HumanStepKind::Ai
                     | HumanStepKind::Read
                     | HumanStepKind::SetVariable
+                    | HumanStepKind::Http
             ) {
                 if let Some(var) = &step.variable {
                     // Support comma-separated multi-var (Ai can set several)
@@ -647,7 +651,8 @@ fn step_requires_live_page_inner(
         | HumanStepKind::Wait
         | HumanStepKind::EndLoop
         | HumanStepKind::App
-        | HumanStepKind::Notify => false,
+        | HumanStepKind::Notify
+        | HumanStepKind::Http => false,
         HumanStepKind::Read => step.meta.get("source").map(String::as_str) != Some("file"),
         HumanStepKind::Loop => step
             .condition
@@ -742,6 +747,7 @@ impl HumanRecording {
                     | HumanStepKind::Read
                     | HumanStepKind::SetVariable
                     | HumanStepKind::Ai
+                    | HumanStepKind::Http
             ) {
                 if let Some(var) = step.variable.as_deref().map(str::trim) {
                     if !var.is_empty() {

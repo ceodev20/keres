@@ -185,6 +185,7 @@ impl WorkflowAuthority {
                 forbidden("file mutation / external app actions")
             }
             HumanStepKind::Notify if !self.allow_external_effects => forbidden("external alerts"),
+            HumanStepKind::Http if !self.allow_external_effects => forbidden("HTTP requests"),
             HumanStepKind::Ai if !(self.allow_generative_ai && allow_generative_ai) => {
                 forbidden("Keres AI steps")
             }

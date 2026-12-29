@@ -408,7 +408,7 @@ impl WorkflowAuthoring {
                 "hover", "extract", "wait", "if", "tab_open", "tab_switch", "tab_close",
                 "clipboard_copy", "clipboard_paste", "upload", "screenshot", "ai", "app", "read",
                 "write", "delete", "set_variable", "restart", "loop", "loop_end", "transform",
-                "script", "run_recording", "notify"
+                "script", "run_recording", "notify", "http"
             ],
             "captureDrivers": ["agent", "human", "both"],
             "proof": {
@@ -1195,7 +1195,8 @@ impl WorkflowAuthoring {
             | HumanStepKind::App
             | HumanStepKind::Notify
             | HumanStepKind::SetVariable
-            | HumanStepKind::Transform => {
+            | HumanStepKind::Transform
+            | HumanStepKind::Http => {
                 proof.level = "declared".to_string();
                 if step.kind == HumanStepKind::Ai && !allow_ai {
                     proof.warnings.push(
@@ -1208,6 +1209,13 @@ impl WorkflowAuthoring {
                 }
                 if step.kind == HumanStepKind::Notify {
                     self.validate_notify_step(step)?;
+                }
+                if step.kind == HumanStepKind::Http {
+                    self.validate_http_step(step)?;
+                    proof.warnings.push(
+                        "HTTP step is declared only; trial/replay will send the request"
+                            .to_string(),
+                    );
                 }
             }
             _ => {
@@ -1320,6 +1328,9 @@ impl WorkflowAuthoring {
                     return fail("this step needs a result variable");
                 }
             }
+            HumanStepKind::Http => {
+                self.validate_http_step(step)?;
+            }
             HumanStepKind::Script => {
                 let script = step.script.as_ref().ok_or_else(|| {
                     KeresError::new(
@@ -1381,6 +1392,34 @@ impl WorkflowAuthoring {
             }
         }
         Ok(())
+    }
+
+    fn validate_http_step(
+        &self,
+        step: &crate::human::recording::HumanStep,
+    ) -> Result<(), KeresError> {
+        let raw = step.meta.get("http").ok_or_else(|| {
+            KeresError::new(
+                "WORKFLOW_STEP_INVALID",
+                ErrorCategory::Agent,
+                format!("step {}: http step needs meta.http JSON", step.seq),
+            )
+        })?;
+        let spec: crate::human::http::HttpRequestSpec =
+            serde_json::from_str(raw).map_err(|error| {
+                KeresError::new(
+                    "WORKFLOW_STEP_INVALID",
+                    ErrorCategory::Agent,
+                    format!("step {}: invalid http spec: {error}", step.seq),
+                )
+            })?;
+        spec.validate().map_err(|message| {
+            KeresError::new(
+                "WORKFLOW_STEP_INVALID",
+                ErrorCategory::Agent,
+                format!("step {}: {message}", step.seq),
+            )
+        })
     }
 
     fn validate_notify_step(

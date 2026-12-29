@@ -41,6 +41,7 @@ const KINDS: &[&str] = &[
     "script",
     "run_recording",
     "notify",
+    "http",
 ];
 
 const ALIASES: &[(&str, &str)] = &[
@@ -57,6 +58,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("script", "script"),
     ("runRecording", "run_recording"),
     ("alert", "notify"),
+    ("httpRequest", "http"),
 ];
 
 fn common_properties() -> Value {
@@ -149,6 +151,9 @@ fn kind_schema(kind: &str) -> Value {
             required.push("alert");
             note =
                 "Sends a deterministic alert; alert.title/message support {{variable}} templates.";
+        }
+        "http" => {
+            note = "Direct deterministic HTTP request. Spec is JSON in meta.http: method, url, headers, body, timeoutMs, maxBytes, allowPrivate. Templates {{var}} allowed in url/header values/body; result JSON envelope stored in variable (default http_response). Declared only during authoring (no network); live trial/replay sends it. No browser cookies/proxy.";
         }
         "ai" => {
             note = "Calls an AI provider; requires authority and allowKeresAi on MCP. Explicit cost surface.";

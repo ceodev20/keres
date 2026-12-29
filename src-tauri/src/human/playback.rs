@@ -155,6 +155,7 @@ pub(crate) fn validate_sub_flow_steps(
             crate::human::recording::HumanStepKind::If => Some("conditions"),
             crate::human::recording::HumanStepKind::Ai => Some("AI steps"),
             crate::human::recording::HumanStepKind::App => Some("app actions"),
+            crate::human::recording::HumanStepKind::Http => Some("HTTP requests"),
             crate::human::recording::HumanStepKind::TabOpen
             | crate::human::recording::HumanStepKind::TabSwitch
             | crate::human::recording::HumanStepKind::TabClose => Some("tab steps"),
@@ -483,6 +484,7 @@ pub(crate) fn describe_step_for_user(step: &HumanStep) -> String {
             Some(var) => format!("Running a script for {{{{{var}}}}}"),
             None => "Running a script".to_string(),
         },
+        HumanStepKind::Http => "Calling an API".to_string(),
         HumanStepKind::Notify => "Sending an alert".to_string(),
         HumanStepKind::RunRecording => {
             let name = step
@@ -6369,6 +6371,67 @@ fn substitute_step_templates(
     out
 }
 
+fn execute_http_step(
+    step: &HumanStep,
+    vars: &mut HashMap<String, String>,
+    clipboard: Option<&str>,
+) -> Result<(), KeresError> {
+    let raw = step.meta.get("http").ok_or_else(|| {
+        KeresError::invalid_argument("http step has no http request spec in meta.http")
+    })?;
+    let mut spec: crate::human::http::HttpRequestSpec = serde_json::from_str(raw)
+        .map_err(|error| KeresError::invalid_argument(format!("invalid http spec: {error}")))?;
+    if !find_unresolved_placeholders(&spec.url, vars).is_empty() {
+        return Err(KeresError::invalid_argument(
+            "http url has unresolved placeholders",
+        ));
+    }
+    spec.url = substitute_vars(&spec.url, vars, clipboard);
+    if !find_unresolved_placeholders(&spec.url, vars).is_empty() {
+        return Err(KeresError::invalid_argument(
+            "http url has unresolved placeholders",
+        ));
+    }
+    for value in spec.headers.values_mut() {
+        if !find_unresolved_placeholders(value, vars).is_empty() {
+            return Err(KeresError::invalid_argument(
+                "http header has unresolved placeholders",
+            ));
+        }
+        *value = substitute_vars(value, vars, clipboard);
+    }
+    if let Some(body) = spec.body.as_mut() {
+        if !find_unresolved_placeholders(body, vars).is_empty() {
+            return Err(KeresError::invalid_argument(
+                "http body has unresolved placeholders",
+            ));
+        }
+        *body = substitute_vars(body, vars, clipboard);
+    }
+    spec.validate()
+        .map_err(|message| KeresError::invalid_argument(message))?;
+    let response = crate::human::http::execute(&spec).map_err(|message| {
+        KeresError::new(
+            "HTTP_REQUEST_FAILED",
+            crate::errors::ErrorCategory::Network,
+            message,
+        )
+    })?;
+    let variable = step
+        .variable
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("http_response");
+    vars.insert(variable.to_string(), response.to_string());
+    log::info!(
+        "human playback: http step {} -> status {}",
+        step.seq,
+        response.get("status").and_then(|v| v.as_u64()).unwrap_or(0)
+    );
+    Ok(())
+}
+
 fn locator_for(step: &HumanStep) -> Option<Locator> {
     // A custom-element host's TAG is its stable identity. Recorded descendant
     // paths through utility classes go stale as sites rotate them (Reddit's
@@ -9122,6 +9185,10 @@ pub fn execute_step(
             if let Some(error) = failed {
                 return Err(error);
             }
+            return Ok(StepRecovery::Direct);
+        }
+        HumanStepKind::Http => {
+            execute_http_step(step, vars, clipboard_text.as_deref())?;
             return Ok(StepRecovery::Direct);
         }
         HumanStepKind::App | HumanStepKind::Notify => {

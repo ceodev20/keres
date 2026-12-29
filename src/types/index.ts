@@ -1414,7 +1414,8 @@ export type HumanStepKind =
   | "transform"
   | "script"
   | "runRecording"
-  | "notify";
+  | "notify"
+  | "http";
 
 export type ConditionSource =
   "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
