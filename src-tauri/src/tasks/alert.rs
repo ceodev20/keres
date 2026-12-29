@@ -370,6 +370,12 @@ mod tests {
             remote: true,
             channels: vec![],
             stop_on_failure: false,
+            priority: "normal".to_string(),
+            dedupe_key: None,
+            deep_link: None,
+            saved_file_path: None,
+            actions: Vec::new(),
+            metadata: serde_json::Value::Null,
         }
     }
 
