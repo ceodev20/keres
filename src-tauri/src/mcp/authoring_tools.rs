@@ -107,6 +107,7 @@ authoring_handler!(h_task_rearm, "task_rearm");
 authoring_handler!(h_task_duplicate, "task_duplicate");
 authoring_handler!(h_task_attempts, "task_attempts");
 authoring_handler!(h_task_attempt_get, "task_attempt_get");
+authoring_handler!(h_task_attempt_trace, "task_attempt_trace");
 authoring_handler!(h_task_set_schedule, "task_set_schedule");
 authoring_handler!(h_task_clear_schedule, "task_clear_schedule");
 authoring_handler!(h_task_pause_schedule, "task_pause_schedule");
@@ -727,6 +728,21 @@ pub fn tools() -> Vec<ToolDef> {
             h_task_attempt_get,
         ),
         tool(
+            "task_attempt_trace",
+            "Read the sanitized persisted replay trace for one task attempt (bounded JSONL: kind, step position, status, timings, allowlisted summary; no page content/prompts/AI answers). Supports limit (1-500) and afterSeq.",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "taskId": arg("Task id."),
+                    "attemptId": arg("Attempt id."),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500 },
+                    "afterSeq": { "type": "integer", "minimum": 0 }
+                }),
+                &["taskId", "attemptId"],
+            ),
+            h_task_attempt_trace,
+        ),
+        tool(
             "task_set_schedule",
             "Attach/replace a schedule (same shape as Task Studio) and arm the task.",
             ToolTier::Standard,
@@ -835,7 +851,13 @@ pub fn tools() -> Vec<ToolDef> {
             "watch_test",
             "Run a one-shot watch test and report the detected event.",
             ToolTier::Standard,
-            schema(json!({ "taskId": arg("Task id.") }), &["taskId"]),
+            schema(
+                json!({
+                    "taskId": arg("Task id."),
+                    "mode": { "type": "string", "enum": ["simulate", "deliver"], "description": "simulate (default) checks detection only; deliver queues the synthetic event through the real task pipeline." }
+                }),
+                &["taskId"],
+            ),
             h_watch_test,
         ),
         tool(

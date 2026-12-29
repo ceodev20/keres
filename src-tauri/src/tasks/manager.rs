@@ -1073,6 +1073,37 @@ impl TaskManager {
         self.store.load_attempt(task_id, attempt_id)
     }
 
+    /// Bounded persisted structured trace for one attempt (legacy attempts may
+    /// return `missing: true`).
+    pub fn read_attempt_trace(
+        &self,
+        task_id: &str,
+        attempt_id: &str,
+        limit: usize,
+        after_seq: u64,
+    ) -> Result<serde_json::Value, KeresError> {
+        let attempt = self.attempt(task_id, attempt_id)?;
+        let execution_id = attempt
+            .agent_execution_id
+            .as_deref()
+            .ok_or_else(|| KeresError::invalid_argument("attempt has no execution trace id"))?;
+        let mut trace = crate::tasks::trace::read_trace(
+            self.store.tasks_dir(),
+            execution_id,
+            limit,
+            after_seq,
+        )?;
+        if let Some(object) = trace.as_object_mut() {
+            object.insert("taskId".to_string(), serde_json::json!(task_id));
+            object.insert("attemptId".to_string(), serde_json::json!(attempt_id));
+            object.insert(
+                "attemptStatus".to_string(),
+                serde_json::json!(attempt.status.as_str()),
+            );
+        }
+        Ok(trace)
+    }
+
     // --- scheduler scan ----------------------------------------------------------
 
     /// One scan pass: every SCHEDULED, unpaused task is evaluated and due

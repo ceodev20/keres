@@ -93,6 +93,14 @@ impl WorkflowAuthoring {
                 let id = required_str(&args, "taskId")?;
                 Ok(json!({ "attempts": self.tasks.attempts(id)? }))
             }
+            "task_attempt_trace" => {
+                let task_id = required_str(&args, "taskId")?;
+                let attempt_id = required_str(&args, "attemptId")?;
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
+                let after_seq = args.get("afterSeq").and_then(Value::as_u64).unwrap_or(0);
+                self.tasks
+                    .read_attempt_trace(task_id, attempt_id, limit, after_seq)
+            }
             "task_attempt_get" => {
                 let id = required_str(&args, "taskId")?;
                 let attempt_id = required_str(&args, "attemptId")?;
@@ -143,7 +151,16 @@ impl WorkflowAuthoring {
                 Ok(json!({ "watch": self.watches.reset_baseline(required_str(&args, "taskId")?)? }))
             }
             "watch_test" => {
-                Ok(json!({ "watch": self.watches.test(required_str(&args, "taskId")?)? }))
+                let task_id = required_str(&args, "taskId")?;
+                let mode = args
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("simulate");
+                if mode.eq_ignore_ascii_case("deliver") {
+                    Ok(json!({ "watch": self.watches.test_deliver(task_id)?, "mode": "deliver" }))
+                } else {
+                    Ok(json!({ "watch": self.watches.test(task_id)?, "mode": "simulate" }))
+                }
             }
             "watch_list" => Ok(json!({ "watches": self.watches.list() })),
             "watch_status" => {

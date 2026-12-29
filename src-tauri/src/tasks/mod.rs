@@ -26,6 +26,7 @@ pub mod schedule_engine;
 pub mod scheduler;
 pub mod state;
 pub mod store;
+pub mod trace;
 pub mod validation;
 
 pub use events::{TaskEvent, TASK_EVENT_CHANNEL};

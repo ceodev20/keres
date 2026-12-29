@@ -525,6 +525,105 @@ impl WatchManager {
             .collect()
     }
 
+    /// Delivers the synthetic test event through the real task queue on the
+    /// armed watch page. Detection-only tests use [`test`]; this mode proves
+    /// queue -> attempt -> workflow -> alert/restore end to end.
+    pub fn test_deliver(&self, task_id: &str) -> Result<WatchEventResult, KeresError> {
+        let task = self.tasks.get(task_id)?;
+        let watch =
+            task.watches.first().cloned().ok_or_else(|| {
+                KeresError::task_invalid("this task has no live watch configured")
+            })?;
+        let runtime = self
+            .runtime(task_id)
+            .ok_or_else(|| KeresError::task_state_invalid("not armed", "armed"))?;
+        let now = crate::runtime::model::now_millis();
+        let event = WatchEvent {
+            watcher_id: watcher_id_for(task_id, &watch),
+            event: watch.event,
+            key: format!("test_{now}"),
+            text: "Keres watch test".to_string(),
+            match_group: "test".to_string(),
+            href: String::new(),
+            url: watch.page_url.clone(),
+            title: task.name.clone(),
+            ts_ms: now,
+            fields: HashMap::new(),
+            page_fields: HashMap::new(),
+        }
+        .sanitized();
+        let (session_id, page_id, was_paused) = {
+            let mut runtime = runtime.lock().expect("watch runtime lock");
+            if runtime.state.phase == WatchPhase::NeedsAttention
+                || runtime.state.session_id.is_empty()
+                || runtime.state.page_id.is_empty()
+            {
+                return Err(KeresError::task_state_invalid("needs attention", "armed"));
+            }
+            let was_paused = runtime.paused_by_run;
+            if !was_paused {
+                self.evaluate_watch(
+                    &runtime.handle,
+                    runtime.primary(),
+                    supervisor::pause_script(),
+                )
+                .ok();
+                runtime.paused_by_run = true;
+            }
+            (
+                runtime.handle.session_id.clone(),
+                runtime.handle.page_id.clone(),
+                was_paused,
+            )
+        };
+        let target = crate::tasks::model::ReplayTarget {
+            session_id: session_id.clone(),
+            page_id: page_id.clone(),
+            skip_first_step: false,
+            close_after: false,
+        };
+        match self.tasks.queue_watch(task_id, event.clone(), target) {
+            Ok(_) => {
+                if let Some(runtime) = self.runtime(task_id) {
+                    let mut runtime = runtime.lock().expect("watch runtime lock");
+                    runtime.state.phase = WatchPhase::Running;
+                    runtime.state.updated_at_ms = crate::runtime::model::now_millis();
+                    runtime.history.push_front(WatchEventSummary {
+                        at_ms: now,
+                        event: event.event,
+                        key: event.key.clone(),
+                        summary: format!("test: {}", event.summary()),
+                        url: event.url.clone(),
+                        attempt_id: None,
+                    });
+                    if runtime.history.len() > 50 {
+                        runtime.history.pop_back();
+                    }
+                    let _ = self.store.save(&runtime.state);
+                }
+                Ok(WatchEventResult {
+                    event,
+                    queued: true,
+                })
+            }
+            Err(error) => {
+                if !was_paused {
+                    if let Some(runtime) = self.runtime(task_id) {
+                        let mut runtime = runtime.lock().expect("watch runtime lock");
+                        runtime.paused_by_run = false;
+                        self.evaluate_watch(
+                            &runtime.handle,
+                            runtime.primary(),
+                            supervisor::resume_script(),
+                        )
+                        .ok();
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+
     pub fn history(&self, task_id: &str, limit: usize) -> Vec<WatchEventSummary> {
         self.runtime(task_id)
             .and_then(|runtime| {

@@ -723,11 +723,29 @@ impl RecordingRunner {
         }
         let run_log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log_sink = std::sync::Arc::clone(&run_log);
+        let trace_tasks_dir = self.storage.tasks_dir.clone();
+        let trace_execution_id = execution_id.clone();
+        let trace_seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let trace_seq_sink = std::sync::Arc::clone(&trace_seq);
         let progress: crate::human::playback::PlaybackProgressSink =
             std::sync::Arc::new(move |event: crate::human::playback::PlaybackProgress| {
                 let Some(marked) = scheduled_run_log_line(&event) else {
                     return;
                 };
+                let _ = crate::tasks::trace::append_event(
+                    &trace_tasks_dir,
+                    &trace_execution_id,
+                    &trace_seq_sink,
+                    serde_json::json!({
+                        "tsMs": crate::runtime::model::now_millis(),
+                        "kind": event.event,
+                        "stepSeq": event.step_seq,
+                        "stepIndex": event.step_index,
+                        "stepTotal": event.step_total,
+                        "ok": event.ok,
+                        "summary": marked.chars().take(240).collect::<String>(),
+                    }),
+                );
                 let mut log = log_sink.lock().expect("scheduled run log lock");
                 if log.len() < SCHEDULED_RUN_LOG_CAP {
                     log.push(marked);
@@ -801,6 +819,19 @@ impl RecordingRunner {
                 ),
             }
         };
+        let _ = crate::tasks::trace::append_event(
+            &self.storage.tasks_dir,
+            &execution_id,
+            &trace_seq,
+            serde_json::json!({
+                "tsMs": crate::runtime::model::now_millis(),
+                "kind": if stopped { "run_cancelled" } else { "run_finished" },
+                "status": if stopped { "cancelled" } else if failed { "failed" } else { "completed" },
+                "failedStep": outcome.failed_step,
+                "errorCode": if failed { Some("HUMAN_REPLAY_FAILED") } else { None },
+                "summary": summary.chars().take(240).collect::<String>(),
+            }),
+        );
         if failed && needs_browser {
             capture_failure_artifact(
                 &self.automation,
