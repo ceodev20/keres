@@ -5688,3 +5688,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added `watch_test` `mode: deliver`: requires an armed watch, pauses supervisor, queues synthetic event via `tasks.queue_watch` on the watched page, records history, and resumes supervisor on queue failure; default `simulate` remains pure.
 - Public test repo CI run `52508236080` on `90505fb` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: local/file/polling trigger mesh, typed HTTP/OpenAPI step, complete PWA approvals/takeover/resume, environment/canary controls, product mocks/streaming channel UI, and VPS Always-On runner.
+
+
+### Deployment pointers, canary selection, and Always-On BYO job claim (Dec 29 2026)
+
+- Added `workflows/deployment.rs`: per-workflow deployment metadata (`workflows/<id>/deployment.json`) with environment, stable revision, canary revision/percent, deterministic SHA-256 bucket over workflow/environment/task id. Floating tasks resolve deployment stable/canary once per dispatch; explicit task revision pins always win. MCP tools `workflow_deployment_get`, `workflow_deployment_set`, `workflow_deployment_rollback` (tool count 142); `TaskManager` resolves revision through the runner before dispatch, and `RecordingRunner` loads the resolved revision.
+- Always-On BYO runner now claims and executes queued cloud jobs in addition to watches and interactive sessions, shutting down the Always-On core around job execution and restoring watches afterward. `.dockerignore` excludes credential/env files. Rhai HTTP dry-run proofs no longer send non-safe methods.
+- Public test repo CI run `52520130350` on `b667408` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: local/file/polling trigger mesh, typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
