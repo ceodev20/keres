@@ -48,6 +48,8 @@ fn h_capabilities(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, 
 }
 
 authoring_handler!(h_workflow_revisions, "workflow_revisions");
+authoring_handler!(h_workflow_recipe_list, "workflow_recipe_list");
+authoring_handler!(h_workflow_from_recipe, "workflow_from_recipe");
 authoring_handler!(h_workflow_get_revision, "workflow_get_revision");
 authoring_handler!(h_workflow_rollback, "workflow_rollback");
 authoring_handler!(h_workflow_deployment_get, "workflow_deployment_get");
@@ -250,6 +252,30 @@ pub fn tools() -> Vec<ToolDef> {
             ToolTier::Standard,
             schema(json!({ "workflowId": arg("Workflow id.") }), &["workflowId"]),
             h_workflow_revisions,
+        ),
+        tool(
+            "workflow_recipe_list",
+            "List built-in workflow recipes (id, version, inputs, requirements) for common HTTP/API and alert patterns. Read-only; no network.",
+            ToolTier::Standard,
+            schema(json!({}), &[]),
+            h_workflow_recipe_list,
+        ),
+        tool(
+            "workflow_from_recipe",
+            "Instantiate a built-in recipe into a new workflow draft using values (e.g. recipeId=http_get_to_variable, values={url,variable}). Static validation only; no network or browser side effects during instantiation.",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "recipeId": arg("Recipe id from workflow_recipe_list."),
+                    "values": { "type": "object", "additionalProperties": true, "description": "Recipe input values." },
+                    "name": arg("Optional draft name."),
+                    "goal": arg("Optional draft goal."),
+                    "profileId": arg("Optional profile binding."),
+                    "idempotencyKey": arg("Retry-safe mutation key.")
+                }),
+                &["recipeId"],
+            ),
+            h_workflow_from_recipe,
         ),
         tool(
             "workflow_get_revision",

@@ -13,6 +13,7 @@ pub mod convert;
 pub mod deployment;
 pub mod migrate;
 pub mod model;
+pub mod recipes;
 pub mod recon;
 pub mod step_schema;
 pub mod store;
