@@ -5633,3 +5633,10 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Code/tag `v0.2.0` points at `924abe9` (CI run `52422583617` and cross-engine matrix `52422583708` both passed: Chromium/Gecko/Camoufox labs + record->replay smoke).
 - Tag push workflows (`Release 52425380794`, `CI 52425380803`, `cloud-runner 52425380877`) were not started: GitHub Actions reports account billing/spending limit failure ("recent account payments have failed or your spending limit needs to be increased"). No GitHub release artifacts/installers were published; this is an external billing blocker, not a code failure.
 - Remaining phases 2-4 (typed traces/loops/downloads/artifacts, structured alerts/recipes/API/trigger mesh, durable state/HITL/versioning/mocks/cloud VPS runner) are not implemented yet.
+
+
+### Public development repo and v0.2.0 release (Dec 29 2026)
+
+- Created public repo `ceodev20/keres` using the test GitHub token; updater signing secrets set; release workflow adapted to publish and verify against the current repository (optional mirror only when `MIRROR_REPO` + `RELEASE_PAT` exist). `engine-matrix.yml` and `cloud-runner.yml` are now manual-only on this repo to conserve free Actions minutes; `scripts/test-engines.ps1` remains local.
+- `v0.2.0` tag (commit `41f243c`) published once to `https://github.com/ceodev20/keres/releases/tag/v0.2.0` with `latest.json` pointing at `ceodev20/keres`. Downloaded/verified artifacts: setup `Keres_0.2.0_x64-setup.exe` 20,478,856 bytes SHA `0050d433975d4d4825fa7822cbd10f93062518b1c770c88dc59569d1b8af6314`; MSI 29,495,296 bytes SHA `e58c37a0e679b353226c1d7548e7d9683b929851ef15db42d10174e54bf7db30`; CLI 32,781,312 bytes SHA `60f6028d2d5ea8976497486cc0c644479b7db92d453d7b2e0179d989b33a3d83`. Public latest feed resolves version `0.2.0` (Windows MSI).
+- Development continues against `ceodev20/keres` with the test token until the original GitHub billing cycle refreshes. Phases 2-4 remain.
