@@ -26,6 +26,8 @@ pub struct LocalTrigger {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_hash: Option<String>,
     #[serde(default = "default_interval")]
     pub interval_ms: u64,
     #[serde(default = "default_true")]
@@ -124,7 +126,8 @@ pub fn create(
         return Err(KeresError::invalid_argument("taskId is required"));
     }
     let now = crate::runtime::model::now_millis();
-    let (path, url) = match kind.as_str() {
+    let mut issued_token: Option<String> = None;
+    let (path, url, token_hash) = match kind.as_str() {
         "file" => {
             let raw = path.unwrap_or("").trim();
             if raw.is_empty() {
@@ -134,7 +137,7 @@ pub fn create(
             }
             let _ = crate::agent::workspace::resolve_sandboxed(workspace_root, raw)
                 .map_err(|error| KeresError::invalid_argument(error.message))?;
-            (Some(raw.replace('\\', "/")), None)
+            (Some(raw.replace('\\', "/")), None, None)
         }
         "poll" => {
             let raw = url.unwrap_or("").trim().to_string();
@@ -163,6 +166,7 @@ pub fn create(
         kind,
         path,
         url,
+        token_hash,
         interval_ms: interval_ms.unwrap_or(30_000).clamp(5_000, 86_400_000),
         active: true,
         created_at_ms: now,
@@ -170,7 +174,126 @@ pub fn create(
     };
     store.triggers.push(trigger.clone());
     save(tasks_dir, &store)?;
-    Ok(trigger)
+    Ok((trigger, issued_token))
+}
+
+/// Finds an active local HTTP trigger by its capability token (hash compare).
+pub fn http_trigger_for_token(tasks_dir: &Path, token: &str) -> Option<LocalTrigger> {
+    let wanted = sha_hex(token.trim().as_bytes());
+    load(tasks_dir).triggers.into_iter().find(|trigger| {
+        trigger.active
+            && trigger.kind == "http"
+            && trigger.token_hash.as_deref() == Some(wanted.as_str())
+    })
+}
+
+fn parse_http_request(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+        if buffer.len() > 80_000 {
+            return None;
+        }
+    }
+    let split = buffer.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buffer[..split]).to_string();
+    let mut lines = head.lines();
+    let request_line = lines.next()?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let path = parts.next()?.to_string();
+    let content_length = lines
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    if content_length > 64_000 {
+        return None;
+    }
+    let body_start = split + 4;
+    let mut body = buffer[body_start..].to_vec();
+    while body.len() < content_length {
+        let read = stream.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+        if body.len() > 64_000 {
+            return None;
+        }
+    }
+    body.truncate(content_length);
+    let _ = stream
+        .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+    Some((method, path, String::from_utf8_lossy(&body).to_string()))
+}
+
+/// Starts the loopback-only local HTTP trigger listener (127.0.0.1:9381 or
+/// KERES_LOCAL_TRIGGER_PORT). Capability URLs use `/hooks/<token>`.
+pub fn spawn_http_listener(manager: std::sync::Weak<crate::tasks::manager::TaskManager>) {
+    let port = std::env::var("KERES_LOCAL_TRIGGER_PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(9381);
+    let listener = match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(error) => {
+            log::warn!("local http trigger listener not started on 127.0.0.1:{port}: {error}");
+            return;
+        }
+    };
+    log::info!("local http trigger listener started on 127.0.0.1:{port}");
+    let _ = std::thread::Builder::new()
+        .name("keres-local-triggers".to_string())
+        .spawn(move || {
+            use std::io::Write;
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue; };
+                let Some((method, path, body)) = parse_http_request(&mut stream) else {
+                    let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                if method != "POST" {
+                    let _ = stream.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
+                let Some(token) = path.strip_prefix("/hooks/") else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let Some(manager) = manager.upgrade() else { break; };
+                let tasks_dir = manager.tasks_dir();
+                let Some(trigger) = http_trigger_for_token(&tasks_dir, token) else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let now = crate::runtime::model::now_millis();
+                let event_id = format!("http:{}:{}", trigger.id, now);
+                let mut vars = HashMap::new();
+                vars.insert("trigger.id".to_string(), trigger.id.clone());
+                vars.insert("trigger.source".to_string(), "http".to_string());
+                vars.insert("trigger.event".to_string(), "http".to_string());
+                vars.insert("trigger.event_id".to_string(), event_id.clone());
+                vars.insert("trigger.task_id".to_string(), trigger.task_id.clone());
+                vars.insert("trigger.body".to_string(), body.chars().take(MAX_BODY_VARS).collect());
+                let _ = manager.queue_event(&trigger.task_id, &trigger.id, &event_id, &vars);
+                let _ = stream.write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            }
+        });
 }
 
 pub fn delete(tasks_dir: &Path, id: &str) -> Result<bool, KeresError> {

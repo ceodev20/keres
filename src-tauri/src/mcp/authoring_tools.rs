@@ -902,13 +902,13 @@ pub fn tools() -> Vec<ToolDef> {
         ),
         tool(
             "local_trigger_create",
-            "Create a local trigger bound to a task: kind=file with workspace-relative path, or kind=poll with http(s) url and intervalMs (5s-24h). Emits trigger.* variables on change.",
+            "Create a local trigger bound to a task: kind=file with workspace-relative path, kind=poll with http(s) url and intervalMs (5s-24h), or kind=http returning a loopback capability hookUrl (POST /hooks/<token>). Emits trigger.* variables on change.",
             ToolTier::Standard,
             schema(
                 json!({
                     "taskId": arg("Task id."),
                     "name": arg("Trigger name."),
-                    "kind": { "type": "string", "enum": ["file", "poll"] },
+                    "kind": { "type": "string", "enum": ["file", "poll", "http"] },
                     "path": arg("Workspace-relative file path (file kind)."),
                     "url": arg("http(s) URL (poll kind)."),
                     "intervalMs": { "type": "integer", "minimum": 5000, "maximum": 86400000 }

@@ -198,6 +198,7 @@ impl TaskManager {
     /// tests drive [`TaskManager::tick`] directly instead.
     pub fn start_dispatcher(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
+        crate::tasks::local_triggers::spawn_http_listener(Arc::downgrade(self));
         let handle = std::thread::Builder::new()
             .name("task-dispatcher".to_string())
             .spawn(move || loop {
@@ -1065,6 +1066,10 @@ impl TaskManager {
     }
 
     // --- history -----------------------------------------------------------------
+
+    pub fn tasks_dir(&self) -> std::path::PathBuf {
+        self.store.tasks_dir().to_path_buf()
+    }
 
     pub fn attempts(&self, task_id: &str) -> Result<Vec<AttemptRecord>, KeresError> {
         self.store.list_attempts(task_id)

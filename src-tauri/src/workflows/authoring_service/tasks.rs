@@ -145,7 +145,7 @@ impl WorkflowAuthoring {
             "local_trigger_create" => {
                 let task_id = required_str(&args, "taskId")?;
                 self.tasks.get(task_id)?;
-                let trigger = crate::tasks::local_triggers::create(
+                let (trigger, token) = crate::tasks::local_triggers::create(
                     &self.storage.tasks_dir,
                     &self.storage.data_dir,
                     args.get("name").and_then(Value::as_str).unwrap_or(""),
@@ -155,7 +155,12 @@ impl WorkflowAuthoring {
                     args.get("url").and_then(Value::as_str),
                     args.get("intervalMs").and_then(Value::as_u64),
                 )?;
-                Ok(json!({ "trigger": trigger }))
+                let hook = token.map(|token| {
+                    let port = std::env::var("KERES_LOCAL_TRIGGER_PORT")
+                        .unwrap_or_else(|_| "9381".to_string());
+                    format!("http://127.0.0.1:{port}/hooks/{token}")
+                });
+                Ok(json!({ "trigger": trigger, "hookUrl": hook }))
             }
             "local_trigger_delete" => {
                 let id = required_str(&args, "triggerId")?;
