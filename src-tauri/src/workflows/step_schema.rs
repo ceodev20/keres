@@ -132,7 +132,7 @@ fn kind_schema(kind: &str) -> Value {
             note = "Conditional branch; nested steps are JSON-encoded in condition.thenDo (string), mirrored by condition.then_do for legacy readers.";
         }
         "loop" => {
-            note = "Count mode uses meta.times (1-1000). While mode uses condition. Must be paired with loop_end; DOM collection looping is an additive future kind, not an alias of this loop.";
+            note = "Count mode uses meta.times (1-1000). While mode uses condition. DOM collection mode uses meta.loopMode=dom with meta.containerSelector + meta.itemSelector (+ optional rowVar/maxItems), binding item, item_text/item_html/item_href/item_value/item_id/item_class, loop_index/first/last/count. Must be paired with loop_end.";
         }
         "loop_end" => {
             note = "Closes the nearest open loop; unmatched ends fail honestly.";

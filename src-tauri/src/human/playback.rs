@@ -5152,6 +5152,132 @@ fn loop_enter(
     }
 }
 
+/// Enters a DOM collection repeat (`meta["loopMode"]="dom"`): evaluates the
+/// configured item selector against the current page once, binds each
+/// collected item as row variables (`item`, `item_text`, `item_href`,
+/// `loop_index`, `loop_first`, `loop_last`, `loop_count`, ...), and pushes the
+/// normal row cursor frame. Selectors accept {{variables}}.
+fn loop_enter_dom(
+    steps: &[HumanStep],
+    idx: usize,
+    stack: &mut Vec<LoopFrame>,
+    vars: &mut HashMap<String, String>,
+    automation: &crate::automation::manager::AutomationManager,
+    session_id: &str,
+    page_id: &str,
+) -> Result<usize, String> {
+    let seq = steps[idx].seq;
+    if stack.len() >= MAX_LOOP_NESTING {
+        return Err(format!(
+            "repeat blocks nest too deep at step {seq} (max {MAX_LOOP_NESTING})"
+        ));
+    }
+    let Some(end_idx) = find_loop_end(steps, idx) else {
+        return Err(format!(
+            "repeat at step {seq} has no matching 'End repeat' ? add one after the steps to repeat"
+        ));
+    };
+    let meta = &steps[idx].meta;
+    let container = meta
+        .get("containerSelector")
+        .map(|raw| substitute_vars(raw, vars, None))
+        .unwrap_or_default();
+    let item = meta
+        .get("itemSelector")
+        .map(|raw| substitute_vars(raw, vars, None))
+        .filter(|raw| !raw.trim().is_empty())
+        .unwrap_or_else(|| container.clone());
+    let row_var = meta
+        .get("rowVar")
+        .cloned()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "item".to_string());
+    let max_items = meta
+        .get("maxItems")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(MAX_LOOP_TIMES)
+        .clamp(1, MAX_LOOP_TIMES);
+    let container_json =
+        serde_json::to_string(container.trim()).unwrap_or_else(|_| "\"\"".to_string());
+    let item_json = serde_json::to_string(item.trim()).unwrap_or_else(|_| "\"\"".to_string());
+    let script = format!(
+        r#"(function(){{try{{var root={container_json}?document.querySelector({container_json}):document;if(!root)return [];var els=Array.prototype.slice.call(root.querySelectorAll({item_json}),0,{max_items});return els.map(function(el,i){{var r=el.getBoundingClientRect();return {{index:String(i),text:(el.innerText||el.textContent||'').trim().slice(0,10000),html:(el.outerHTML||'').slice(0,20000),href:(el.getAttribute&&el.getAttribute('href'))||'',value:(el.value==null?'':String(el.value)),id:el.id||'',class:(el.className&&String(el.className))||'',visible:!!(r.width||r.height)}};}});}}catch(e){{return [];}}}})()"#,
+        container_json = container_json,
+        item_json = item_json,
+        max_items = max_items
+    );
+    let result = automation
+        .execute(crate::automation::model::AutomationRequest {
+            session_id: session_id.to_string(),
+            action_id: None,
+            operation: crate::automation::model::AutomationOperation::Evaluate {
+                page_id: page_id.to_string(),
+                script,
+            },
+        })
+        .map_err(|error| error.message)?;
+    if result.status != crate::automation::model::ActionStatus::Completed {
+        return Err(result
+            .error
+            .map(|error| error.message)
+            .unwrap_or_else(|| "DOM collection query did not complete".to_string()));
+    }
+    let data = result.data.unwrap_or(serde_json::Value::Null);
+    let items_json = data
+        .as_array()
+        .cloned()
+        .or_else(|| data.get("value").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default();
+    if items_json.is_empty() {
+        log::info!("human playback: DOM repeat at step {seq} found no items ? skipping block");
+        return Ok(end_idx + 1);
+    }
+    let count = items_json.len();
+    let mut items = Vec::with_capacity(count);
+    for (index, value) in items_json.iter().enumerate() {
+        let mut map = HashMap::new();
+        let text = value
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        map.insert(row_var.clone(), text.clone());
+        map.insert("item_text".to_string(), text);
+        for key in ["html", "href", "value", "id", "class"] {
+            map.insert(
+                format!("item_{key}"),
+                value
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+        }
+        map.insert("item_index".to_string(), index.to_string());
+        map.insert("loop_index".to_string(), index.to_string());
+        map.insert(
+            "loop_first".to_string(),
+            if index == 0 { "1" } else { "0" }.to_string(),
+        );
+        map.insert(
+            "loop_last".to_string(),
+            if index + 1 == count { "1" } else { "0" }.to_string(),
+        );
+        map.insert("loop_count".to_string(), count.to_string());
+        items.push(map);
+    }
+    vars.extend(items[0].clone());
+    log::info!("human playback: DOM repeat at step {seq} running {count} item(s)");
+    stack.push(LoopFrame {
+        start_idx: idx,
+        end_idx,
+        remaining: None,
+        cond: None,
+        rows: Some(LoopRows { items, pos: 0 }),
+    });
+    Ok(idx + 1)
+}
+
 /// Leaves or repeats at the `EndLoop` at `idx`: returns the next step index.
 /// Rows-mode advances the cursor and binds the next row's variables (end of
 /// rows = done); count/while behave as before. Caps total iterations so a
@@ -10967,14 +11093,26 @@ pub fn playback_recording_with_ai(
                     .as_ref()
                     .map(|paths| paths.ai_files_dir.clone())
                     .unwrap_or_else(|| std::env::temp_dir().join("keres-unavailable-workspace"));
-                loop_enter(
-                    &recording.steps,
-                    step_idx,
-                    &mut loop_stack,
-                    &mut vars,
-                    &io_root,
-                    &mut eval,
-                )
+                if step.meta.get("loopMode").map(String::as_str) == Some("dom") {
+                    loop_enter_dom(
+                        &recording.steps,
+                        step_idx,
+                        &mut loop_stack,
+                        &mut vars,
+                        automation,
+                        session_id,
+                        &page_id,
+                    )
+                } else {
+                    loop_enter(
+                        &recording.steps,
+                        step_idx,
+                        &mut loop_stack,
+                        &mut vars,
+                        &io_root,
+                        &mut eval,
+                    )
+                }
             } else {
                 loop_exit(
                     step_idx,
