@@ -1568,6 +1568,139 @@ fn handle_system_help(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResu
     })))
 }
 
+fn handle_http_request(_ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    use std::io::Read;
+    let method = args
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("GET")
+        .trim()
+        .to_ascii_uppercase();
+    if !["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].contains(&method.as_str()) {
+        return Err(ToolError::invalid_params(format!(
+            "HTTP method '{method}' is not allowed"
+        )));
+    }
+    let url = args
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err(ToolError::invalid_params("url must be http(s)"));
+    }
+    let allow_private = args
+        .get("allowPrivate")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !allow_private {
+        let host = lower
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("");
+        let host = host.split(':').next().unwrap_or("");
+        if host == "localhost"
+            || host == "127.0.0.1"
+            || host == "::1"
+            || host.starts_with("10.")
+            || host.starts_with("192.168.")
+            || host.starts_with("169.254.")
+        {
+            return Err(ToolError::invalid_params(
+                "refusing private/loopback URL unless allowPrivate=true",
+            ));
+        }
+    }
+    let headers = args
+        .get("headers")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if headers.len() > 40 {
+        return Err(ToolError::invalid_params("at most 40 headers"));
+    }
+    let body = args.get("body").and_then(Value::as_str).map(str::to_string);
+    if body.as_ref().is_some_and(|b| b.len() > 1_000_000) {
+        return Err(ToolError::invalid_params("body exceeds 1 MB"));
+    }
+    let timeout_ms = args
+        .get("timeoutMs")
+        .and_then(Value::as_u64)
+        .unwrap_or(15_000)
+        .clamp(1_000, 60_000);
+    let max_bytes = args
+        .get("maxBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(256_000)
+        .clamp(1, 1_048_576) as usize;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .build();
+    let mut request = agent.request(&method, url);
+    for (key, value) in &headers {
+        if key.len() > 200 || key.chars().any(char::is_control) {
+            return Err(ToolError::invalid_params("invalid header name"));
+        }
+        let value = value
+            .as_str()
+            .ok_or_else(|| ToolError::invalid_params("header values must be strings"))?;
+        if value.chars().any(|c| c == '\r' || c == '\n') {
+            return Err(ToolError::invalid_params("invalid header value"));
+        }
+        request = request.set(key, value);
+    }
+    let has_type = headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("content-type"));
+    let response = if let Some(body) = body
+        .as_deref()
+        .filter(|b| !b.is_empty() && method != "GET" && method != "HEAD")
+    {
+        if !has_type {
+            request = request.set("Content-Type", "application/json");
+        }
+        request.send_string(body)
+    } else {
+        request.call()
+    };
+    let (status, mut response) = match response {
+        Ok(resp) => (resp.status(), resp),
+        Err(ureq::Error::Status(code, resp)) => (code, resp),
+        Err(ureq::Error::Transport(transport)) => {
+            return Err(ToolError::from_keres(&KeresError::internal(format!(
+                "HTTP transport failed: {transport}"
+            ))))
+        }
+    };
+    let mut response_headers = serde_json::Map::new();
+    for name in response.headers_names().into_iter().take(40) {
+        if let Some(value) = response.header(&name) {
+            response_headers.insert(name, json!(value.chars().take(500).collect::<String>()));
+        }
+    }
+    let mut buf = Vec::new();
+    let _ = response
+        .as_reader()
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf);
+    let truncated = buf.len() > max_bytes;
+    if truncated {
+        buf.truncate(max_bytes);
+    }
+    let text = String::from_utf8_lossy(&buf).to_string();
+    Ok(ToolCallResult::structured(&json!({
+        "status": status,
+        "headers": response_headers,
+        "body": text,
+        "truncated": truncated,
+        "url": url,
+    })))
+}
+
 fn handle_mcp_whoami(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
     let status = ctx.backend.system_status().map_err(ToolError::from)?;
     let authoring_enabled = ctx.backend.workflow_authoring_enabled();
@@ -2223,6 +2356,24 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_network_requests,
         ),
         def(
+            "http_request",
+            "Perform one bounded HTTP(S) API request (GET/POST/PUT/PATCH/DELETE/HEAD) with optional headers/body. Refuses loopback/private hosts unless allowPrivate=true; caps body/time/headers; returns status, bounded headers, bounded response body. Explicit network side effect.",
+            ToolTier::Advanced,
+            object_schema(
+                json!({
+                    "method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] },
+                    "url": prop_string("Full http(s) URL."),
+                    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "body": prop_string("Optional request body (max 1 MB)."),
+                    "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 60000 },
+                    "maxBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+                    "allowPrivate": { "type": "boolean", "description": "Allow loopback/private destinations (default false)." }
+                }),
+                &["url"],
+            ),
+            handle_http_request,
+        ),
+        def(
             "system_status",
             "Read-only Keres status: version, account sign-in/plan, workspace, profile/session/runtime/task/watch counts, and MCP/gateway settings. Use instead of keres-cli status.",
             ToolTier::Safe,
@@ -2609,6 +2760,6 @@ mod tests {
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 146);
+        assert_eq!(tiers.len(), 147);
     }
 }
