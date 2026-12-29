@@ -6212,6 +6212,37 @@ fn substitute_json_vars(
     }
 }
 
+fn substitute_step_templates(
+    step: &HumanStep,
+    vars: &HashMap<String, String>,
+    clipboard: Option<&str>,
+) -> HumanStep {
+    let has_template = |value: &str| value.contains("{{");
+    if !step.selector.as_deref().is_some_and(has_template)
+        && !step.frame_selector.as_deref().is_some_and(has_template)
+        && !matches!(step.locator.as_ref(), Some(Locator::Css { selector }) if has_template(selector))
+    {
+        return step.clone();
+    }
+    let mut out = step.clone();
+    if let Some(selector) = out.selector.as_mut() {
+        if has_template(selector) {
+            *selector = substitute_vars(selector, vars, clipboard);
+        }
+    }
+    if let Some(frame) = out.frame_selector.as_mut() {
+        if has_template(frame) {
+            *frame = substitute_vars(frame, vars, clipboard);
+        }
+    }
+    if let Some(Locator::Css { selector }) = out.locator.as_mut() {
+        if has_template(selector) {
+            *selector = substitute_vars(selector, vars, clipboard);
+        }
+    }
+    out
+}
+
 fn locator_for(step: &HumanStep) -> Option<Locator> {
     // A custom-element host's TAG is its stable identity. Recorded descendant
     // paths through utility classes go stale as sites rotate them (Reddit's
@@ -8316,6 +8347,11 @@ pub fn execute_step(
     } else {
         step
     };
+    // Selector templates: substitute {{variables}} in selectors, CSS locators,
+    // and frame selectors before resolution. This lets a DOM/Rhai collection
+    // loop target row-scoped selectors without duplicating step blocks.
+    let rendered_step = substitute_step_templates(step, vars, clipboard_text.as_deref());
+    let step = &rendered_step;
     let resolve =
         |raw: Option<&String>| raw.map(|s| substitute_vars(s, vars, clipboard_text.as_deref()));
     if step.kind == HumanStepKind::App || step.kind == HumanStepKind::Notify {
