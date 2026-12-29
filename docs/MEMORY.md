@@ -5656,3 +5656,12 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added watch controls `watch_refresh` (check_now), `watch_restore` (return tab to watched URL/reinstall), and `watch_reset_baseline` (reinstall + replace baseline without emitting); MCP tool count 137.
 - Public test repo CI runs `52473736198` (`ba95520`) and `52474830192` (`98c77a5`) passed all jobs (frontend, clients, server, Rust fmt/clippy/tests/production build). No new release cut (v0.2.0 remains latest).
 - Remaining roadmap: first-class DOM for-each loop steps/selector templates, persisted structured replay traces, watch simulate/deliver mode, structured alert fields/receipts, recipes, generic HTTP/OpenAPI step, trigger mesh (local/file/polling), full HITL/PWA approvals, environments/canary/rollback, mocks/streaming observability, and VPS cloud runner.
+
+
+### Alerts, rollback, and browser query/watch controls (Dec 29 2026)
+
+- Structured alert fields added to `AlertStep`/`KeresAlert`/control payloads: `priority`, `dedupeKey`, `deepLink`, `savedFilePath`, `actions`, `metadata`, with validation and custom dedupe overriding the run-based default.
+- Added `workflow_rollback` MCP tool (138 tools): restores an older workflow revision as a new current revision while preserving history and task revision pins.
+- Added `watch_refresh`, `watch_restore`, `watch_reset_baseline` MCP tools and `browser_query`, `browser_query_all`, `browser_exists`, `browser_get_html_or_empty` Rhai primitives; downloads/state primitives from previous slice remain.
+- Public test repo CI run `52482577384` on `d42a2e2` passed all jobs (frontend, clients, server, Rust fmt/clippy/tests/production build). One release only remains v0.2.0; no intermediate installer release cut.
+- Still not implemented from the full roadmap: first-class DOM for-each workflow steps/selector templates, persisted structured replay traces, watch simulate/deliver mode, generic HTTP/OpenAPI step, local/file/polling trigger mesh, full HITL/PWA approvals, environments/canary deployment controls, mocks/streaming observability, and VPS cloud runner.
