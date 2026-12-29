@@ -1098,7 +1098,7 @@ impl TaskManager {
             object.insert("attemptId".to_string(), serde_json::json!(attempt_id));
             object.insert(
                 "attemptStatus".to_string(),
-                serde_json::json!(attempt.status.as_str()),
+                serde_json::to_value(&attempt.status).unwrap_or_default(),
             );
         }
         Ok(trace)
