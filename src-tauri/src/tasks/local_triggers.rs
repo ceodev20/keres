@@ -120,7 +120,7 @@ pub fn create(
     path: Option<&str>,
     url: Option<&str>,
     interval_ms: Option<u64>,
-) -> Result<LocalTrigger, KeresError> {
+) -> Result<(LocalTrigger, Option<String>), KeresError> {
     let kind = kind.trim().to_ascii_lowercase();
     if task_id.trim().is_empty() {
         return Err(KeresError::invalid_argument("taskId is required"));
@@ -146,11 +146,24 @@ pub fn create(
                     "poll trigger needs an http(s) url",
                 ));
             }
-            (None, Some(raw))
+            (None, Some(raw), None)
+        }
+        "http" => {
+            let token = sha_hex(
+                format!(
+                    "{}:{}:{}",
+                    now,
+                    task_id,
+                    crate::runtime::id::next_human_recording_id()
+                )
+                .as_bytes(),
+            );
+            issued_token = Some(token.clone());
+            (None, None, Some(sha_hex(token.as_bytes())))
         }
         other => {
             return Err(KeresError::invalid_argument(format!(
-                "unknown local trigger kind '{other}' (expected file or poll)"
+                "unknown local trigger kind '{other}' (expected file, poll, or http)"
             )))
         }
     };
@@ -237,8 +250,6 @@ fn parse_http_request(stream: &mut std::net::TcpStream) -> Option<(String, Strin
         }
     }
     body.truncate(content_length);
-    let _ = stream
-        .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
     Some((method, path, String::from_utf8_lossy(&body).to_string()))
 }
 
