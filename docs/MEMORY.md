@@ -5712,3 +5712,10 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - MCP `local_trigger_create` supports `kind: "http"`, returns `hookUrl`; local file/poll triggers remain. Tool count 146.
 - Public test repo CI run `52562163826` on `8441922` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
+
+
+### BYO-only control plane option and green CI (Dec 29 2026)
+
+- Added `EnrolledNodeProvider` in server/src/cloud/provider.ts; `productionCloudService` now constructs CloudService without Fly credentials when `KERES_BYO_IMAGE` is configured (managed Fly features fail with a clear message, BYO/VPS enrollment works).
+- Public test repo CI run `52577448517` on `ef46709` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Still remaining: typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
