@@ -68,7 +68,7 @@ import { handleCloudRequest } from "./cloud/handlers.js";
 import { handleIntegrationsRequest } from "./integrations/proxy.js";
 import { handleTriggerRequest } from "./triggers/handlers.js";
 import { MemoryTriggerStore, SupabaseTriggerStore, type TriggerStore } from "./triggers/store.js";
-import { FlyProvider } from "./cloud/provider.js";
+import { EnrolledNodeProvider, FlyProvider, type CloudProvider } from "./cloud/provider.js";
 import { CLOUD_TASK_SCHEMA_VERSION, CloudService } from "./cloud/service.js";
 import { DEFAULT_CAPS } from "./cloud/model.js";
 import { SupabaseCloudStore } from "./cloud/store.js";
@@ -147,23 +147,27 @@ const windows = new Map<string, { count: number; resetMs: number }>();
 
 function productionCloudService(env: Env): CloudService | null {
   if (!configured(env)) return null;
-  if (!env.FLY_API_TOKEN || !env.FLY_APP_NAME || !env.KERES_CLOUD_IMAGE) return null;
+  const byoOnly = !(env.FLY_API_TOKEN && env.FLY_APP_NAME && env.KERES_CLOUD_IMAGE);
+  if (byoOnly && !env.KERES_BYO_IMAGE) return null;
   const caps = {
     ...DEFAULT_CAPS,
     monthlyMinutes: Number(env.CLOUD_MONTHLY_MINUTES) || DEFAULT_CAPS.monthlyMinutes,
     maxJobMinutes: Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes,
   };
+  const provider: CloudProvider = byoOnly
+    ? new EnrolledNodeProvider()
+    : new FlyProvider({
+        apiToken: env.FLY_API_TOKEN!,
+        appName: env.FLY_APP_NAME!,
+        image: env.KERES_CLOUD_IMAGE!,
+        controlUrl: env.KERES_CLOUD_CONTROL_URL ?? "https://api.keresruntime.com",
+        volumeSizeGb: Number(env.KERES_CLOUD_VOLUME_GB) || 3,
+        orgSlug: env.FLY_ORG_SLUG,
+      });
   return new CloudService(
     new SupabaseCloudStore(env),
-    new FlyProvider({
-      apiToken: env.FLY_API_TOKEN,
-      appName: env.FLY_APP_NAME,
-      image: env.KERES_CLOUD_IMAGE,
-      controlUrl: env.KERES_CLOUD_CONTROL_URL ?? "https://api.keresruntime.com",
-      volumeSizeGb: Number(env.KERES_CLOUD_VOLUME_GB) || 3,
-      orgSlug: env.FLY_ORG_SLUG,
-    }),
-    env.KERES_CLOUD_IMAGE,
+    provider,
+    env.KERES_CLOUD_IMAGE ?? env.KERES_BYO_IMAGE ?? "",
     caps,
     Date.now,
     env.CLOUD_ESCROW_KEY,
