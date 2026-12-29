@@ -33,6 +33,23 @@ pub struct AlertStep {
     /// Advanced: fail the workflow when no destination accepted the alert.
     #[serde(default)]
     pub stop_on_failure: bool,
+    /// Structured alert fields (additive; all optional).
+    #[serde(default = "default_priority")]
+    pub priority: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dedupe_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep_link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub metadata: serde_json::Value,
+}
+
+fn default_priority() -> String {
+    "normal".to_string()
 }
 
 fn default_true() -> bool {
@@ -60,6 +77,19 @@ impl AlertStep {
         for channel in &self.channels {
             channel.validate()?;
         }
+        if self.priority.chars().count() > 32 || self.priority.chars().any(char::is_control) {
+            return Err(KeresError::invalid_argument("alert priority is invalid"));
+        }
+        if let Some(dedupe) = self.dedupe_key.as_deref() {
+            if dedupe.chars().count() > 160 || dedupe.chars().any(char::is_control) {
+                return Err(KeresError::invalid_argument("alert dedupeKey is invalid"));
+            }
+        }
+        if self.actions.len() > 8 {
+            return Err(KeresError::invalid_argument(
+                "at most 8 alert actions are allowed",
+            ));
+        }
         if !self.remote && self.channels.is_empty() {
             return Err(KeresError::invalid_argument(
                 "choose Keres or at least one connected app",
@@ -77,6 +107,12 @@ pub struct KeresAlert {
     pub task_id: Option<String>,
     pub step_seq: Option<u32>,
     pub severity: String,
+    pub priority: String,
+    pub dedupe_key: Option<String>,
+    pub deep_link: Option<String>,
+    pub saved_file_path: Option<String>,
+    pub actions: Vec<serde_json::Value>,
+    pub metadata: serde_json::Value,
     pub workspace_id: Option<String>,
     /// One replay/run identity. Used as the server dedupe key so two watch
     /// events with the same alert title are two inbox entries, not one row
@@ -122,6 +158,12 @@ impl KeresAlertSink for ControlAlertSink {
                         "taskId": alert.task_id,
                         "stepSeq": alert.step_seq,
                         "severity": alert.severity,
+                        "priority": alert.priority,
+                        "dedupeKey": alert.dedupe_key,
+                        "deepLink": alert.deep_link,
+                        "savedFilePath": alert.saved_file_path,
+                        "actions": alert.actions,
+                        "metadata": alert.metadata,
                         "workspaceId": alert.workspace_id,
                         "runId": alert.run_id,
                     }));
@@ -155,7 +197,16 @@ impl KeresAlertSink for ControlAlertSink {
             "taskId": alert.task_id,
             "stepSeq": alert.step_seq,
             "severity": alert.severity,
+            "priority": alert.priority,
+            "actions": alert.actions,
+            "metadata": alert.metadata,
         });
+        if let Some(deep_link) = alert.deep_link.as_deref().filter(|v| !v.is_empty()) {
+            body["deepLink"] = serde_json::json!(deep_link);
+        }
+        if let Some(saved_file) = alert.saved_file_path.as_deref().filter(|v| !v.is_empty()) {
+            body["savedFilePath"] = serde_json::json!(saved_file);
+        }
         if let Some(workspace_id) = alert
             .workspace_id
             .as_deref()
@@ -164,7 +215,9 @@ impl KeresAlertSink for ControlAlertSink {
         {
             body["workspaceId"] = serde_json::json!(workspace_id);
         }
-        if let Some(run_id) = alert.run_id.as_deref().filter(|id| !id.is_empty()) {
+        if let Some(dedupe) = alert.dedupe_key.as_deref().filter(|v| !v.is_empty()) {
+            body["dedupeKey"] = serde_json::json!(dedupe);
+        } else if let Some(run_id) = alert.run_id.as_deref().filter(|id| !id.is_empty()) {
             body["dedupeKey"] = serde_json::json!(format!(
                 "workflow-alert:{run_id}:{}",
                 alert.step_seq.unwrap_or(0)
@@ -216,7 +269,13 @@ pub fn send_alert_step_detailed(
             body: body.clone(),
             task_id: context.task_id.map(str::to_string),
             step_seq: context.step_seq,
-            severity: "info".to_string(),
+            severity: step.priority.clone(),
+            priority: step.priority.clone(),
+            dedupe_key: step.dedupe_key.clone(),
+            deep_link: step.deep_link.clone(),
+            saved_file_path: step.saved_file_path.clone(),
+            actions: step.actions.clone(),
+            metadata: step.metadata.clone(),
             workspace_id: context.workspace_id.map(str::to_string),
             run_id: context.run_id.map(str::to_string),
         };

@@ -49,6 +49,7 @@ fn h_capabilities(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, 
 
 authoring_handler!(h_workflow_revisions, "workflow_revisions");
 authoring_handler!(h_workflow_get_revision, "workflow_get_revision");
+authoring_handler!(h_workflow_rollback, "workflow_rollback");
 authoring_handler!(h_workflow_export, "workflow_export");
 authoring_handler!(h_workflow_import, "workflow_import");
 authoring_handler!(h_workflow_delete, "workflow_delete");
@@ -245,6 +246,19 @@ pub fn tools() -> Vec<ToolDef> {
             ToolTier::Standard,
             schema(json!({ "workflowId": arg("Workflow id."), "revision": json!({ "type": "integer" }) }), &["workflowId", "revision"]),
             h_workflow_get_revision,
+        ),
+        tool(
+            "workflow_rollback",
+            "Create a new current workflow revision by restoring the steps/settings of an older revision (revision history is preserved; tasks pinned to revisions keep their pin until explicitly upgraded).",
+            ToolTier::Standard,
+            schema(
+                json!({
+                    "workflowId": arg("Workflow id."),
+                    "revision": { "type": "integer", "minimum": 1, "description": "Existing revision to restore." }
+                }),
+                &["workflowId", "revision"],
+            ),
+            h_workflow_rollback,
         ),
         tool(
             "workflow_export",
@@ -904,6 +918,7 @@ pub fn tool_requires_workflow_authoring(name: &str) -> bool {
                 name,
                 "workflow_revisions"
                     | "workflow_get_revision"
+                    | "workflow_rollback"
                     | "workflow_export"
                     | "workflow_diff"
                     | "workflow_create"

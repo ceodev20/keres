@@ -306,6 +306,7 @@ impl WorkflowAuthoring {
             "workflow_get" => self.get_workflow(args, ctx),
             "workflow_revisions" => self.workflow_revisions(args),
             "workflow_get_revision" => self.workflow_get_revision(args),
+            "workflow_rollback" => self.workflow_rollback(args, ctx),
             "workflow_export" => self.export_workflow(args),
             "workflow_import" => self.import_workflow(args, ctx),
             "workflow_delete" => self.delete_workflow(args),
@@ -494,6 +495,32 @@ impl WorkflowAuthoring {
             .and_then(Value::as_u64)
             .ok_or_else(|| invalid("revision is required"))? as u32;
         Ok(json!({ "workflow": redact_workflow(self.workflows.load_revision(id, revision)?) }))
+    }
+
+    fn workflow_rollback(&self, args: Value, _ctx: &CallCtx) -> Result<Value, KeresError> {
+        let id = required_str(&args, "workflowId")?;
+        let revision = args
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| invalid("revision is required"))? as u32;
+        let current = self.workflows.load(id)?;
+        let mut restored = self.workflows.load_revision(id, revision)?;
+        if current.revision == revision {
+            return Err(invalid("workflow is already at that revision"));
+        }
+        restored.workflow_id = current.workflow_id.clone();
+        restored.revision = current.revision.saturating_add(1);
+        restored.updated_at_ms = crate::runtime::model::now_millis();
+        if restored.authority.is_none() {
+            restored.authority = current.authority.clone();
+        }
+        restored.validate()?;
+        self.workflows.save(&restored)?;
+        Ok(json!({
+            "workflow": redact_workflow(restored),
+            "fromRevision": current.revision,
+            "rolledBackTo": revision,
+        }))
     }
 
     fn export_workflow(&self, args: Value) -> Result<Value, KeresError> {
