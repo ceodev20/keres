@@ -302,7 +302,7 @@ pub(crate) fn step_field_warnings(value: &Value) -> Vec<String> {
     let unknown: Vec<String> = object
         .keys()
         .filter(|key| !STEP_TOP_LEVEL_FIELDS.contains(&key.as_str()))
-        .map(|key| key.clone())
+        .cloned()
         .collect();
     if unknown.is_empty() {
         return Vec::new();

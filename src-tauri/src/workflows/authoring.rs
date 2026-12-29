@@ -2230,6 +2230,7 @@ pub fn generate_plan(
                 name: variable.name.trim().to_string(),
                 description: variable.description.trim().to_string(),
                 secret: variable.secret,
+                default: variable.default.clone(),
             })
             .collect(),
         settings: WorkflowSettings::default(),
@@ -2745,6 +2746,7 @@ mod tests {
                 name: "nairaland_password".to_string(),
                 description: "password".to_string(),
                 secret: true,
+                default: None,
             }],
             settings: Default::default(),
             requirements: Default::default(),

@@ -880,7 +880,7 @@ impl WorkflowAuthoring {
             )
         })?;
         let (next, previous_steps) = {
-            let draft = state.drafts.get_mut(draft_id).ok_or_else(|| lock_error())?;
+            let draft = state.drafts.get_mut(draft_id).ok_or_else(lock_error)?;
             self.check_draft_owner(ctx, draft)?;
             if let Some(expected) = expected_revision {
                 if draft.revision != expected {

@@ -94,6 +94,7 @@ fn common_properties() -> Value {
     })
 }
 
+#[allow(clippy::needless_late_init)]
 fn kind_schema(kind: &str) -> Value {
     let mut schema = json!({
         "type": "object",

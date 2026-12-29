@@ -1,33 +1,6 @@
 //! One workspace-scoped downloads directory shared by every browser engine.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-
-fn slot() -> &'static Mutex<Option<PathBuf>> {
-    static DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-    DIR.get_or_init(|| Mutex::new(None))
-}
-
-/// Sets the folder every browser download is written into.
-pub fn set_downloads_dir(dir: PathBuf) {
-    if let Ok(mut current) = slot().lock() {
-        *current = Some(dir);
-    }
-}
-
-/// Returns the configured Downloads folder, if any.
-pub fn downloads_dir() -> Option<PathBuf> {
-    slot().lock().ok().and_then(|current| current.clone())
-}
-
-/// Creates the configured folder when needed.
-pub fn ensure_downloads_dir() -> std::io::Result<Option<PathBuf>> {
-    let Some(dir) = downloads_dir() else {
-        return Ok(None);
-    };
-    std::fs::create_dir_all(&dir)?;
-    Ok(Some(dir))
-}
+use std::path::Path;
 
 /// Adds the Gecko download preferences to an existing `user.js`.
 pub fn append_gecko_download_prefs(

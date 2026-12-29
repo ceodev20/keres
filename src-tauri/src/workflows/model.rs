@@ -72,6 +72,8 @@ pub struct WorkflowVariable {
     pub description: String,
     #[serde(default)]
     pub secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

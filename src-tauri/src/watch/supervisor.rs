@@ -350,6 +350,7 @@ pub fn shutdown_script() -> &'static str {
     "(function(){try{var w=window.__keresWatch;return w?w.shutdown():true;}catch(e){return true;}})()"
 }
 
+#[allow(dead_code)]
 pub fn test_script(task_id: &str, watch: &WatchTrigger) -> String {
     let id = crate::watch::model::watcher_id_for(task_id, watch);
     format!(

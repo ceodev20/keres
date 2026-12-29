@@ -58,7 +58,7 @@ impl ToolError {
     /// Maps a Keres error raised before/during dispatch onto the stable MCP
     /// extension codes (docs/protocols/MCP.md §13).
     pub fn from_keres(error: &KeresError) -> Self {
-        let code = classify(&error.code);
+        let code = classify(error.code.as_str());
         let mut data = serde_json::to_value(error.to_dto()).unwrap_or_default();
         if let Some(object) = data.as_object_mut() {
             object.insert(
@@ -76,7 +76,7 @@ impl ToolError {
     /// Wraps an operation-level failure reported by the Automation API while
     /// preserving its structured Keres error for the agent.
     pub fn from_dto(dto: &KeresErrorDto) -> Self {
-        let code = classify(&dto.code);
+        let code = classify(dto.code.as_str());
         let mut data = serde_json::to_value(dto).unwrap_or_default();
         if let Some(object) = data.as_object_mut() {
             object.insert(

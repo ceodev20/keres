@@ -456,11 +456,19 @@ impl RecordingRunner {
             None => self.workflows.load(workflow_id)?,
         };
         let authority = workflow.authority.clone();
+        let mut seeded = vars.clone();
+        for variable in &workflow.variables {
+            if let Some(default) = variable.default.as_deref() {
+                seeded
+                    .entry(variable.name.clone())
+                    .or_insert_with(|| default.to_string());
+            }
+        }
         self.run_human_recording(
             self.workflow_as_recording(workflow),
             profile_override,
             agent_id,
-            vars,
+            &seeded,
             target,
             authority,
         )
