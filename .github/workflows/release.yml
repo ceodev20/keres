@@ -135,7 +135,7 @@ jobs:
         run: |
           node .github/scripts/feed-fragment.mjs \
             --bundle "src-tauri/target/${{ matrix.target_triple || 'release' }}/bundle" \
-            --base "${RELEASE_BASE_URL:-https://github.com/tunagy/keres-releases/releases/download/${{ github.ref_name }}}" \
+            --base "${RELEASE_BASE_URL:-https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}}" \
             --out "${{ matrix.fragment }}"
 
       - name: Upload job artifacts
@@ -216,13 +216,18 @@ jobs:
       # feed go to tunagy/keres-releases (public), which DEFAULT_FEED_URL in
       # src-tauri/src/updates/model.rs points at. Requires the RELEASE_PAT
       # secret (classic token, `repo` scope).
-      - name: Mirror to public releases repo
+      - name: Mirror to configured public releases repo (optional)
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          REPO: tunagy/keres-releases
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          if [ -z "${MIRROR_REPO:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
+            echo "optional mirror not configured (vars.MIRROR_REPO + RELEASE_PAT); published to this repo only"
+            exit 0
+          fi
+          REPO="$MIRROR_REPO"
           files=$(find dist -type f | sort)
           if [ -z "$files" ]; then echo "no artifacts to mirror" >&2; exit 1; fi
           if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
@@ -230,9 +235,6 @@ jobs:
               --title "Keres $TAG" --generate-notes --target main
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber $files latest.json SHA256SUMS.txt
-          # Publish it explicitly and mark it as the latest: the built-in
-          # feed URL resolves through `releases/latest`, so a release that
-          # stays a draft (or an older one that stays latest) breaks updates.
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 
       # The point of the mirror is that an installed app can UPDATE. Prove
@@ -243,10 +245,16 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           REF_NAME: ${{ github.ref_name }}
+          FEED_REPO: ${{ vars.MIRROR_REPO || github.repository }}
+          FEED_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
         run: |
           set -euo pipefail
-          versioned="https://github.com/tunagy/keres-releases/releases/download/${TAG}/latest.json"
-          default="https://github.com/tunagy/keres-releases/releases/latest/download/latest.json"
+          if [ -n "${FEED_BASE_URL:-}" ]; then
+            versioned="${FEED_BASE_URL}/latest.json"
+          else
+            versioned="https://github.com/${FEED_REPO}/releases/download/${TAG}/latest.json"
+          fi
+          default="https://github.com/${FEED_REPO}/releases/latest/download/latest.json"
           for url in "$versioned" "$default"; do
             echo "checking $url"
             for attempt in 1 2 3 4 5; do

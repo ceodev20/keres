@@ -5,12 +5,10 @@ name: Cross-engine live contract
 # exercises the longer smoke/soak suites.
 
 on:
-  push:
-    branches: [master]
-  pull_request:
+  # Manual/nightly-equivalent only: run once per release candidate on the
+  # fresh test account to conserve Actions minutes. Set the same matrix
+  # locally with scripts/test-engines.ps1 during development.
   workflow_dispatch:
-  schedule:
-    - cron: "17 3 * * *"
 
 permissions:
   contents: read
