@@ -5648,3 +5648,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added durable workspace state primitives: `state_get`, `state_set`, `state_delete`, `state_list` backed by `<workspace>/workflow_state.json` (2 MiB cap, atomic writes, dry-run suppression); primitive names registered for script_help/unknown detection.
 - CI on `ceodev20/keres` run `52468946551` (`c22e7d1`) passed frontend, client packages, server, and Rust fmt/clippy/tests/production build. No new installer release was cut (one-release policy; v0.2.0 remains latest).
 - Remaining from the roadmap: DOM for-each loops/selector templates, structured persisted replay traces, watch simulate/deliver controls, structured alert metadata/receipts, recipes, HTTP/OpenAPI steps, local/file trigger mesh, full HITL/PWA approvals, environment/canary/rollback policies, streaming observability/mocks, and VPS cloud runner. Not claimed complete.
+
+
+### Browser query + watch controls slice (Dec 29 2026)
+
+- Added non-throwing Rhai browser primitives: `browser_query`, `browser_query_all`, `browser_exists`, `browser_get_html_or_empty` (shared Evaluation path; engine-neutral; bounded samples). Registered in reserved identifiers; `browser_` authority already privileged.
+- Added watch controls `watch_refresh` (check_now), `watch_restore` (return tab to watched URL/reinstall), and `watch_reset_baseline` (reinstall + replace baseline without emitting); MCP tool count 137.
+- Public test repo CI runs `52473736198` (`ba95520`) and `52474830192` (`98c77a5`) passed all jobs (frontend, clients, server, Rust fmt/clippy/tests/production build). No new release cut (v0.2.0 remains latest).
+- Remaining roadmap: first-class DOM for-each loop steps/selector templates, persisted structured replay traces, watch simulate/deliver mode, structured alert fields/receipts, recipes, generic HTTP/OpenAPI step, trigger mesh (local/file/polling), full HITL/PWA approvals, environments/canary/rollback, mocks/streaming observability, and VPS cloud runner.
