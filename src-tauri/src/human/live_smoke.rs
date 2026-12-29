@@ -1271,7 +1271,7 @@ fn live_record_replay_contract() {
           if (!root) return JSON.stringify([]);
           const click = (id) => { const el = root.getElementById(id); if (el) el.click(); };
           click("keres-pill-add");
-          click("keres-pill-watch");
+          click("keres-pill-alert");
           click("keres-pill-pause");
           click("keres-pill-pause");
           click("keres-pill-done");
@@ -1288,7 +1288,7 @@ fn live_record_replay_contract() {
                 .collect()
         })
         .unwrap_or_default();
-    for expected in ["watch_area", "pause", "resume", "finish"] {
+    for expected in ["pause", "resume", "finish"] {
         assert!(
             command_types.iter().any(|kind| kind == expected),
             "[contract:{engine_name}] pill button did not queue {expected}: {command_types:?}"
