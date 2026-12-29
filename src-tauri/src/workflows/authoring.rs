@@ -50,6 +50,8 @@ pub struct PlanVariable {
     pub description: String,
     #[serde(default)]
     pub secret: bool,
+    #[serde(default)]
+    pub default: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
