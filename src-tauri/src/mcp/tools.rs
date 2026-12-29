@@ -303,18 +303,12 @@ fn run_operation(
 fn finish(result: ActionResult) -> Result<Value, ToolError> {
     match result.status {
         ActionStatus::Completed => Ok(result.data.unwrap_or(Value::Null)),
-        ActionStatus::Cancelled => Err(ToolError {
-            code: crate::mcp::protocol::error_codes::INTERNAL_ERROR,
-            message: "operation was cancelled".to_string(),
-            data: Some(
-                serde_json::to_value(
-                    result
-                        .error
-                        .unwrap_or(KeresError::action_cancelled("the operation").to_dto()),
-                )
-                .unwrap_or_default(),
-            ),
-        }),
+        ActionStatus::Cancelled => {
+            let dto = result
+                .error
+                .unwrap_or(KeresError::action_cancelled("the operation").to_dto());
+            Err(ToolError::from_dto(&dto))
+        }
         ActionStatus::Failed | ActionStatus::Timeout => {
             let dto = result.error.unwrap_or(KeresErrorDto {
                 code: "AUTOMATION_FAILED".to_string(),
