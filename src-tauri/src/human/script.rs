@@ -568,6 +568,24 @@ impl BrowserContext {
             .to_string())
     }
 
+    fn query_selector(&self, selector: &str) -> Result<Value, String> {
+        let selector_json = serde_json::to_string(selector).map_err(|error| error.to_string())?;
+        let script = format!(
+            r#"(function(){{try{{var s={selector_json};var el=document.querySelector(s);if(!el)return {{found:false,count:0,selector:s}};var r=el.getBoundingClientRect();return {{found:true,count:1,selector:s,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||'').slice(0,10000),html:(el.outerHTML||'').slice(0,20000),value:(el.value==null?'':String(el.value)),href:(el.getAttribute&&el.getAttribute('href'))||'',visible:!!(r.width||r.height)}};}}catch(e){{return {{found:false,error:String(e),selector:s}};}}}})()"#,
+            selector_json = selector_json
+        );
+        self.evaluate(&script)
+    }
+
+    fn query_selector_all(&self, selector: &str) -> Result<Value, String> {
+        let selector_json = serde_json::to_string(selector).map_err(|error| error.to_string())?;
+        let script = format!(
+            r#"(function(){{try{{var s={selector_json};var els=Array.prototype.slice.call(document.querySelectorAll(s),0,500);return els.map(function(el,i){{var r=el.getBoundingClientRect();return {{index:i,tag:el.tagName.toLowerCase(),text:(el.innerText||el.textContent||'').slice(0,10000),html:(el.outerHTML||'').slice(0,20000),value:(el.value==null?'':String(el.value)),href:(el.getAttribute&&el.getAttribute('href'))||'',visible:!!(r.width||r.height)}};}});}}catch(e){{return {{error:String(e),items:[]}};}}}})()"#,
+            selector_json = selector_json
+        );
+        self.evaluate(&script)
+    }
+
     fn wait_ready(&self) {
         let _ = self.run(
             crate::automation::model::AutomationOperation::WaitForLoadState {
@@ -1751,6 +1769,7 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
     register_csv(&mut engine, &ctx);
     register_http(&mut engine, &ctx);
     register_browser(&mut engine, &ctx);
+    register_browser_queries(&mut engine, &ctx);
     register_system(&mut engine);
     register_keres(&mut engine, &ctx);
     engine
@@ -4662,6 +4681,10 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     let browser = Arc::clone(ctx);
     engine.register_fn(
         "browser_click",
+        "browser_get_html_or_empty",
+        "browser_exists",
+        "browser_query_all",
+        "browser_query",
         move |selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let guard = Arc::clone(&browser);
             if !guard.browser_effects {
@@ -4866,6 +4889,67 @@ fn register_browser(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
 }
 
 /// System primitives: wall clock and date formatting.
+
+fn register_browser_queries(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let browser = Arc::clone(ctx);
+    engine.register_fn(
+        "browser_query",
+        move |selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let Some(ctx) = browser.browser.as_ref() else {
+                let mut map = Map::new();
+                map.insert(ident("found"), Dynamic::from(false));
+                map.insert(
+                    ident("error"),
+                    Dynamic::from("no live browser page is attached"),
+                );
+                return Ok(Dynamic::from(map));
+            };
+            let value = ctx.query_selector(selector).map_err(runtime_error)?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let browser = Arc::clone(ctx);
+    engine.register_fn(
+        "browser_query_all",
+        move |selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let Some(ctx) = browser.browser.as_ref() else {
+                return Ok(Dynamic::from(Vec::<Dynamic>::new()));
+            };
+            let value = ctx.query_selector_all(selector).map_err(runtime_error)?;
+            if let Some(items) = value.get("items") {
+                return Ok(json_to_dynamic(items));
+            }
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let browser = Arc::clone(ctx);
+    engine.register_fn("browser_exists", move |selector: &str| -> bool {
+        browser
+            .browser
+            .as_ref()
+            .and_then(|ctx| ctx.query_selector(selector).ok())
+            .and_then(|value| value.get("found").and_then(Value::as_bool))
+            .unwrap_or(false)
+    });
+    let browser = Arc::clone(ctx);
+    engine.register_fn(
+        "browser_get_html_or_empty",
+        move |selector: &str| -> String {
+            browser
+                .browser
+                .as_ref()
+                .and_then(|ctx| ctx.query_selector(selector).ok())
+                .and_then(|value| {
+                    value
+                        .get("html")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_default()
+        },
+    );
+}
+
 fn register_system(engine: &mut Engine) {
     engine.register_fn("current_time", || -> rhai::INT {
         chrono::Utc::now().timestamp_millis()
