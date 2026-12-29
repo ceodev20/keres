@@ -92,7 +92,7 @@ pub fn private_host(url: &str) -> bool {
         .split('/')
         .next()
         .unwrap_or("");
-    let host = host.split('@').last().unwrap_or(host);
+    let host = host.rsplit('@').next().unwrap_or(host);
     let host = host.split(':').next().unwrap_or(host);
     let host = host.trim_matches(['[', ']']);
     host == "localhost"

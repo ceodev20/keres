@@ -6408,8 +6408,7 @@ fn execute_http_step(
         }
         *body = substitute_vars(body, vars, clipboard);
     }
-    spec.validate()
-        .map_err(|message| KeresError::invalid_argument(message))?;
+    spec.validate().map_err(KeresError::invalid_argument)?;
     let response = crate::human::http::execute(&spec).map_err(|message| {
         KeresError::new(
             "HTTP_REQUEST_FAILED",
