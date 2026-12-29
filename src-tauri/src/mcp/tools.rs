@@ -1684,7 +1684,7 @@ fn handle_http_request(_ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallRe
     }
     let mut buf = Vec::new();
     let _ = response
-        .as_reader()
+        .into_reader()
         .take((max_bytes + 1) as u64)
         .read_to_end(&mut buf);
     let truncated = buf.len() > max_bytes;
