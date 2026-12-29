@@ -1564,6 +1564,15 @@ fn http_call_with_headers(
             "too many or too-long HTTP headers".to_string(),
         ));
     }
+    if ctx.dry_run && method != "GET" && method != "HEAD" {
+        return Ok(json_to_dynamic(&serde_json::json!({
+            "status": 0,
+            "url": url,
+            "body": "",
+            "dryRun": true,
+            "would": method,
+        })));
+    }
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(SCRIPT_HTTP_TIMEOUT_SECS))
         .build();

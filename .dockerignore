@@ -4,3 +4,12 @@ src-tauri/target
 dist
 .git
 *.log
+
+opencode_input*.txt
+prompt_input.txt
+.env*
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx

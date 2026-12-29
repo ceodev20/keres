@@ -92,7 +92,7 @@ fn run() -> Result<(), KeresError> {
         "interactive" => interactive_mode(&client, &image_version, &machine_id, display.vnc_ready),
         "scheduled" => scheduled_loop(&client, &image_version, max_job_minutes),
         "byo" => byo_loop(&client, &image_version, max_job_minutes, &mut display),
-        "always_on" => always_on_loop(&client, &image_version, &mut display),
+        "always_on" => always_on_loop(&client, &image_version, max_job_minutes, &mut display),
         other => Err(cloud_error(
             "CLOUD_MODE_UNSUPPORTED",
             &format!("unknown runner mode `{other}`"),
@@ -829,12 +829,14 @@ fn setup_always_on_core(client: &Arc<CloudClient>) -> Result<(CliCore, String), 
 fn always_on_loop(
     client: &Arc<CloudClient>,
     image_version: &str,
+    max_job_minutes: u64,
     display: &mut VirtualDisplay,
 ) -> Result<(), KeresError> {
     client.ready(RUNNER_VERSION, image_version)?;
     let (mut core, mut installed_bundle) = setup_always_on_core(client)?;
     let mut last_beat = 0u64;
     let mut last_bundle_check = now_ms();
+    let mut last_job_poll = 0u64;
     loop {
         if shutdown_requested() {
             log::info!("always-on runner shutdown requested");
@@ -877,6 +879,63 @@ fn always_on_loop(
             }
         }
         let now = now_ms();
+        if now.saturating_sub(last_job_poll) >= 2_500 {
+            last_job_poll = now;
+            if let Some(job) = client.claim()? {
+                let started_at = now_ms();
+                // Pause Always-On watches while a queued cloud job owns the
+                // workspace/profile; restore the core afterwards.
+                core.shutdown();
+                let job_key = job.bundle_key.clone().map(Zeroizing::new).or_else(|| {
+                    std::env::var("KERES_BUNDLE_KEY")
+                        .ok()
+                        .filter(|value| !value.is_empty())
+                        .map(Zeroizing::new)
+                });
+                let result = execute_job(client, &job, job_key.as_ref(), max_job_minutes);
+                let finished_at = now_ms();
+                let failed = result.is_err();
+                let (status, summary, error_code) = match result {
+                    Ok(()) => ("completed".to_string(), String::new(), None),
+                    Err(error) if error.code == "CLOUD_NEEDS_UNLOCK" => (
+                        "needs_unlock".to_string(),
+                        error.message,
+                        Some(error.code.to_string()),
+                    ),
+                    Err(error) if error.code == "CLOUD_NEEDS_LOGIN" => (
+                        "needs_login".to_string(),
+                        error.message,
+                        Some(error.code.to_string()),
+                    ),
+                    Err(error) => (
+                        "failed".to_string(),
+                        error.message,
+                        Some(error.code.to_string()),
+                    ),
+                };
+                client.report(
+                    &job,
+                    &JobResult {
+                        status,
+                        started_at_ms: started_at,
+                        finished_at_ms: finished_at,
+                        summary: summary.chars().take(500).collect(),
+                        error_code,
+                        failure_context: if failed {
+                            latest_failure_context(started_at)
+                        } else {
+                            None
+                        },
+                    },
+                )?;
+                let (next_core, next_bundle) = setup_always_on_core(client)?;
+                core = next_core;
+                installed_bundle = next_bundle;
+                last_bundle_check = now_ms();
+                last_beat = now_ms();
+                continue;
+            }
+        }
         if now.saturating_sub(last_beat) >= 30_000 {
             client.ready(RUNNER_VERSION, image_version)?;
             last_beat = now;
