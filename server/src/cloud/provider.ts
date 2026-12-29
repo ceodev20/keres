@@ -664,7 +664,6 @@ export class MemoryProvider implements CloudProvider {
   }
 }
 
-
 /**
  * Provider used when the deployment runs BYO/VPS runners only (no Fly
  * credentials configured). BYO enrollment does not call the provider, but
@@ -677,13 +676,31 @@ export class EnrolledNodeProvider implements CloudProvider {
       "Managed cloud machines are unavailable: configure Fly or use a BYO/VPS runner.",
     );
   }
-  async createMachine(): Promise<CreatedMachine> { this.unavailable(); }
-  async startMachine(): Promise<void> { this.unavailable(); }
-  async stopMachine(): Promise<void> { this.unavailable(); }
-  async getMachineState(): Promise<string | null> { return null; }
-  async updateImage(): Promise<void> { this.unavailable(); }
-  async resizeVolume(): Promise<void> { this.unavailable(); }
-  async destroyMachine(): Promise<void> { this.unavailable(); }
-  async destroyVolume(): Promise<void> { this.unavailable(); }
-  async regions(): Promise<CloudRegion[]> { return []; }
+  async createMachine(): Promise<CreatedMachine> {
+    this.unavailable();
+  }
+  async startMachine(): Promise<void> {
+    this.unavailable();
+  }
+  async stopMachine(): Promise<void> {
+    this.unavailable();
+  }
+  async getMachineState(): Promise<string | null> {
+    return null;
+  }
+  async updateImage(): Promise<void> {
+    this.unavailable();
+  }
+  async resizeVolume(): Promise<void> {
+    this.unavailable();
+  }
+  async destroyMachine(): Promise<void> {
+    this.unavailable();
+  }
+  async destroyVolume(): Promise<void> {
+    this.unavailable();
+  }
+  async regions(): Promise<CloudRegion[]> {
+    return [];
+  }
 }
