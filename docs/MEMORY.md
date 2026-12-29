@@ -5696,3 +5696,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Always-On BYO runner now claims and executes queued cloud jobs in addition to watches and interactive sessions, shutting down the Always-On core around job execution and restoring watches afterward. `.dockerignore` excludes credential/env files. Rhai HTTP dry-run proofs no longer send non-safe methods.
 - Public test repo CI run `52520130350` on `b667408` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: local/file/polling trigger mesh, typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
+
+
+### Local trigger mesh: file and polling triggers (Dec 29 2026)
+
+- Added `tasks/local_triggers.rs`: workspace-local definitions in `tasks/local_triggers.json` for `file` (workspace-sandboxed relative path, size+mtime baseline, change/delete events) and `poll` (HTTP(S) URL + interval, SHA-256 body change detection, `trigger.body` capped 4 KB). Polled every 3s from `TaskManager::tick_at` with per-trigger 2s cooldown and persisted state; events admitted via existing `queue_event` so `{{trigger.*}}`, preflight, authority, and profile locking are preserved.
+- Added gated MCP tools `local_trigger_list`, `local_trigger_create`, `local_trigger_delete`, `local_trigger_set_enabled` (tool count 146).
+- Public test repo CI run `52539546991` on `d1a1cdb` passed all jobs. No installer release cut (v0.2.0 remains only release).
+- Remaining: local loopback HTTP listener triggers, typed HTTP/OpenAPI workflow step, full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
