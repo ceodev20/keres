@@ -11,6 +11,7 @@ import type {
   TaskDefinition,
   TaskDelivery,
   TaskEventPayload,
+  TaskAttemptTraceEvent,
   WatchTrigger,
 } from "../types";
 
@@ -29,6 +30,8 @@ interface TaskStore {
 
   /** Delivery history per task (decoupled from task status). */
   deliveriesByTask: Record<string, DeliveryRecord[]>;
+  /** Live/backfilled replay progress keyed by agent execution id. */
+  progressByExecution: Record<string, TaskAttemptTraceEvent[]>;
 
   load: () => Promise<void>;
   create: (request: TaskCreateRequest) => Promise<TaskDefinition | null>;
@@ -84,6 +87,7 @@ interface TaskStore {
   }) => Promise<TaskDefinition | null>;
   loadAttempts: (taskId: string, force?: boolean) => Promise<void>;
   loadDeliveries: (taskId: string, force?: boolean) => Promise<void>;
+  loadAttemptTrace: (taskId: string, attemptId: string) => Promise<void>;
   /**
    * Replaces a task's external delivery destinations (Stage 25). Rebuilds
    * the full update request from the stored definition so unrelated fields
@@ -108,6 +112,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   error: null,
 
   attemptsByTask: {},
+  progressByExecution: {},
   attemptsLoadingId: null,
 
   deliveriesByTask: {},
@@ -409,6 +414,19 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
+  loadAttemptTrace: async (taskId, attemptId) => {
+    try {
+      const trace = await api.getAttemptTrace(taskId, attemptId, 200, 0);
+      set((state) => ({
+        progressByExecution: {
+          ...state.progressByExecution,
+          [trace.executionId]: trace.events ?? [],
+        },
+      }));
+    } catch {
+      // Trace is optional (legacy attempts) ? never break the attempts view.
+    }
+  },
   loadDeliveries: async (taskId, force = false) => {
     if (!force && get().deliveriesByTask[taskId]) return;
     try {
@@ -537,6 +555,30 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         case "UPDATED":
           void get().load();
           break;
+        case "ATTEMPT_PROGRESS": {
+          const item: TaskAttemptTraceEvent = {
+            seq: event.seq,
+            kind: event.kind,
+            stepSeq: event.stepSeq ?? null,
+            stepIndex: event.stepIndex ?? null,
+            stepTotal: event.stepTotal ?? null,
+            ok: event.ok ?? null,
+            summary: event.summary,
+          };
+          set((state) => {
+            const previous = state.progressByExecution[event.executionId] ?? [];
+            const next = previous.some((p) => p.seq === item.seq)
+              ? previous
+              : [...previous, item].slice(-500);
+            return {
+              progressByExecution: {
+                ...state.progressByExecution,
+                [event.executionId]: next,
+              },
+            };
+          });
+          break;
+        }
         case "ATTEMPT_FINISHED":
           // Refresh history for an expanded task view and pull the alert that
           // the replay just wrote to the server. Waiting for the ten-minute

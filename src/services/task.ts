@@ -8,6 +8,7 @@ import type {
   TaskCreateRequest,
   TaskDefinition,
   TaskEventPayload,
+  TaskAttemptTrace,
 } from "../types";
 
 export const TASK_EVENT_CHANNEL = "task://event";
@@ -101,6 +102,15 @@ export function getAttemptFailureArtifact(
 
 export function openAttemptFailurePage(taskId: string, attemptId: string): Promise<string> {
   return invoke("task_attempt_open_failure", { taskId, attemptId });
+}
+
+export function getAttemptTrace(
+  taskId: string,
+  attemptId: string,
+  limit = 200,
+  afterSeq = 0,
+): Promise<TaskAttemptTrace> {
+  return invoke("task_attempt_trace", { taskId, attemptId, limit, afterSeq });
 }
 
 /** Delivery history for one task (decoupled from task status). */

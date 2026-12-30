@@ -318,10 +318,21 @@ function TaskRow({
   const navigate = useNavigate();
   const attempts = useTaskStore((state) => state.attemptsByTask[task.id]);
   const loadAttempts = useTaskStore((state) => state.loadAttempts);
+  const loadAttemptTrace = useTaskStore((state) => state.loadAttemptTrace);
+  const progressByExecution = useTaskStore((state) => state.progressByExecution);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (expanded) void loadAttempts(task.id, true);
   }, [expanded, task.id, loadAttempts]);
+  useEffect(() => {
+    if (!expanded || !attempts?.length) return;
+    for (const attempt of attempts.slice(0, 3)) {
+      if (!attempt.agentExecutionId) continue;
+      if (!progressByExecution[attempt.agentExecutionId]) {
+        void loadAttemptTrace(task.id, attempt.attemptId);
+      }
+    }
+  }, [expanded, attempts, task.id, loadAttemptTrace, progressByExecution]);
 
   const terminal =
     task.status === "completed" ||
@@ -581,6 +592,28 @@ function TaskRow({
                       ) : null}
                       {attempt.status === "failed" && attempt.agentExecutionId ? (
                         <AttemptFailureInbox task={task} attempt={attempt} />
+                      ) : null}
+                      {(progressByExecution[attempt.agentExecutionId ?? ""] ?? []).length > 0 ? (
+                        <details
+                          open={attempt.status === "running"}
+                          className="mt-1"
+                          data-testid={`task-progress-${attempt.attemptNumber}`}
+                        >
+                          <summary className="cursor-pointer text-muted hover:text-text">
+                            Live progress ?{" "}
+                            {(progressByExecution[attempt.agentExecutionId ?? ""] ?? []).length}{" "}
+                            events
+                          </summary>
+                          <ol className="mt-1 max-h-48 space-y-0.5 overflow-y-auto rounded-lg bg-surface2/60 p-2 font-mono text-[11px] leading-relaxed">
+                            {(progressByExecution[attempt.agentExecutionId ?? ""] ?? []).map(
+                              (item) => (
+                                <li key={item.seq} className="break-words text-muted">
+                                  {item.summary || item.kind}
+                                </li>
+                              ),
+                            )}
+                          </ol>
+                        </details>
                       ) : null}
                       {(attempt.runLog ?? []).length > 0 ? (
                         <details

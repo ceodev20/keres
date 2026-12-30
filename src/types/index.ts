@@ -2245,6 +2245,30 @@ export interface AttemptTrigger {
 }
 
 /** One execution attempt of a task. Immutable once terminal. */
+export interface TaskAttemptTraceEvent {
+  schemaVersion?: number;
+  seq: number;
+  tsMs?: number;
+  traceId?: string;
+  kind: string;
+  stepSeq?: number | null;
+  stepIndex?: number | null;
+  stepTotal?: number | null;
+  ok?: boolean | null;
+  summary?: string;
+}
+
+export interface TaskAttemptTrace {
+  executionId: string;
+  taskId?: string;
+  attemptId?: string;
+  attemptStatus?: string;
+  events: TaskAttemptTraceEvent[];
+  returned?: number;
+  truncated?: boolean;
+  missing?: boolean;
+}
+
 export interface AttemptRecord {
   attemptId: string;
   taskId: string;
@@ -2386,6 +2410,17 @@ export type TaskEventPayload =
   | { type: "SCHEDULE_MISSED"; taskId: string; scheduledForMs: number }
   | { type: "SCHEDULE_SKIPPED"; taskId: string; scheduledForMs: number }
   | { type: "SCHEDULE_EXPIRED"; taskId: string }
+  | {
+      type: "ATTEMPT_PROGRESS";
+      executionId: string;
+      seq: number;
+      kind: string;
+      stepSeq?: number | null;
+      stepIndex?: number | null;
+      stepTotal?: number | null;
+      ok?: boolean | null;
+      summary: string;
+    }
   | {
       type: "ATTEMPT_FINISHED";
       taskId: string;
