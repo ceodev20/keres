@@ -319,7 +319,7 @@ function TaskRow({
   const attempts = useTaskStore((state) => state.attemptsByTask[task.id]);
   const loadAttempts = useTaskStore((state) => state.loadAttempts);
   const loadAttemptTrace = useTaskStore((state) => state.loadAttemptTrace);
-  const progressByExecution = useTaskStore((state) => state.progressByExecution);
+  const progressByExecution = useTaskStore((state) => state.progressByExecution) ?? {};
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     if (expanded) void loadAttempts(task.id, true);
@@ -328,7 +328,7 @@ function TaskRow({
     if (!expanded || !attempts?.length) return;
     for (const attempt of attempts.slice(0, 3)) {
       if (!attempt.agentExecutionId) continue;
-      if (!progressByExecution[attempt.agentExecutionId]) {
+      if (!progressByExecution[attempt.agentExecutionId] && loadAttemptTrace) {
         void loadAttemptTrace(task.id, attempt.attemptId);
       }
     }
