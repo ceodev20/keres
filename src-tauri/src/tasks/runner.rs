@@ -1220,6 +1220,7 @@ impl TaskRunner for RecordingRunner {
 
     fn cancel(&self, execution_id: &str) -> Result<(), KeresError> {
         if execution_id.starts_with("hrexec_") {
+            crate::human::playback::set_run_paused(execution_id, false);
             if let Ok(active) = self.active.lock() {
                 if let Some(entry) = active.get(execution_id) {
                     entry.cancel.store(true, Ordering::SeqCst);
@@ -1231,10 +1232,18 @@ impl TaskRunner for RecordingRunner {
     }
 
     fn pause(&self, execution_id: &str) -> Result<(), KeresError> {
+        if execution_id.starts_with("hrexec_") {
+            crate::human::playback::set_run_paused(execution_id, true);
+            return Ok(());
+        }
         self.agent.pause(execution_id)
     }
 
     fn resume(&self, execution_id: &str) -> Result<(), KeresError> {
+        if execution_id.starts_with("hrexec_") {
+            crate::human::playback::set_run_paused(execution_id, false);
+            return Ok(());
+        }
         self.agent.resume(execution_id)
     }
 

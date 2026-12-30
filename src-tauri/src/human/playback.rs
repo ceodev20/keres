@@ -261,6 +261,31 @@ impl PlaybackRunOptions {
     }
 }
 
+static PAUSED_RUNS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn paused_runs() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    PAUSED_RUNS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Pause or resume a running replay at its next safe step boundary.
+pub fn set_run_paused(run_id: &str, paused: bool) {
+    if let Ok(mut set) = paused_runs().lock() {
+        if paused {
+            set.insert(run_id.to_string());
+        } else {
+            set.remove(run_id);
+        }
+    }
+}
+
+pub fn run_is_paused(run_id: &str) -> bool {
+    paused_runs()
+        .lock()
+        .map(|set| set.contains(run_id))
+        .unwrap_or(false)
+}
+
 /// Page-read snippet for whole-page extracts: visible text by default,
 /// full document HTML when the step asks for `html`. The HTML form is the
 /// page-source-to-variable bridge — Script parse_html/extract_* work on it
@@ -11083,6 +11108,43 @@ pub fn playback_recording_with_ai(
             break;
         }
         let step = &recording.steps[step_idx];
+        if run_is_paused(&options.run_id) {
+            options.emit(
+                "healing",
+                format!(
+                    "Step {}/{}: paused ? resume to continue",
+                    step_idx + 1,
+                    recording.steps.len()
+                ),
+                Some(step),
+                Some(step_idx + 1),
+                Some(recording.steps.len()),
+                None,
+            );
+            let mut announced_resume = false;
+            while run_is_paused(&options.run_id) {
+                if options.cancelled() {
+                    break;
+                }
+                if !announced_resume {
+                    announced_resume = true;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            if options.cancelled() {
+                failed_step = None;
+                error = Some(REPLAY_STOPPED_MSG.to_string());
+                break;
+            }
+            options.emit(
+                "healing",
+                format!("Step {}/{}: resumed", step_idx + 1, recording.steps.len()),
+                Some(step),
+                Some(step_idx + 1),
+                Some(recording.steps.len()),
+                None,
+            );
+        }
         if let Some(authority) = options.authority.as_ref() {
             if let Err(message) = authority.check_step(step, true) {
                 failed_step = Some(step.seq);
