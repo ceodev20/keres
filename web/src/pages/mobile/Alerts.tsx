@@ -3,7 +3,7 @@ import { Bell, Check, CheckCheck, ExternalLink, RefreshCw, ShieldAlert, X } from
 import { api } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { useLiveRefresh } from "../../lib/live";
-import type { AlertItem, BroadcastItem } from "../../lib/types";
+import type { AlertItem, ApprovalItem, BroadcastItem } from "../../lib/types";
 
 type Feed =
   | { type: "alert"; at: number; alert: AlertItem }
@@ -19,6 +19,7 @@ function alertTone(severity: string): string {
 export function MobileAlerts() {
   const [view, setView] = useState<"current" | "past">("current");
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [broadcasts, setBroadcasts] = useState<BroadcastItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -32,6 +33,12 @@ export function MobileAlerts() {
       const result = await api.alerts(nextView);
       setAlerts(result.alerts);
       setBroadcasts(result.broadcasts);
+      if (nextView === "current") {
+        const pending = await api.approvals().catch(() => ({ approvals: [] }));
+        setApprovals(pending.approvals ?? []);
+      } else {
+        setApprovals([]);
+      }
       if (nextView === "current") {
         const high = result.broadcasts.find((item) => item.priority === "high" && !item.read);
         if (high && localStorage.getItem(`keres.alert.dismissed.${high.id}`) !== "1") setPop(high);
@@ -106,6 +113,16 @@ export function MobileAlerts() {
     }
   };
 
+  const decideApproval = async (id: string, decision: "approved" | "denied") => {
+    setBusy(`approval-${id}`);
+    try {
+      await api.decideApproval(id, decision);
+      setApprovals((items) => items.filter((item) => item.id !== id));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const readAdmin = async (id: string) => {
     await api.readBroadcast(id).catch(() => undefined);
     window.dispatchEvent(new Event("keres:alerts-changed"));
@@ -167,6 +184,50 @@ export function MobileAlerts() {
       </div>
 
       <section className="mobile-section">
+        {approvals.length > 0 ? (
+          <div className="list" style={{ marginBottom: 12 }} data-testid="mobile-approvals">
+            {approvals.map((approval) => (
+              <div
+                className="alert-card"
+                key={approval.id}
+                style={{ borderLeftColor: "var(--brand)" }}
+              >
+                <div className="top">
+                  <div style={{ flex: 1 }}>
+                    <div className="title">Approval needed: {approval.tool}</div>
+                    <div className="meta">
+                      {approval.risk} ? {ago(Date.parse(approval.createdAt))} ? expires{" "}
+                      {ago(Date.parse(approval.expiresAt))}
+                    </div>
+                  </div>
+                  <span className="badge blue">Approval</span>
+                </div>
+                {approval.reason ? <div className="body">{approval.reason}</div> : null}
+                {approval.preview ? (
+                  <pre style={{ whiteSpace: "pre-wrap", fontSize: 11, opacity: 0.85 }}>
+                    {approval.preview}
+                  </pre>
+                ) : null}
+                <div className="actions">
+                  <button
+                    className="btn sm"
+                    disabled={busy === `approval-${approval.id}`}
+                    onClick={() => void decideApproval(approval.id, "approved")}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    className="btn ghost sm"
+                    disabled={busy === `approval-${approval.id}`}
+                    onClick={() => void decideApproval(approval.id, "denied")}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {loading ? (
           <div className="list">
             <div className="skeleton" style={{ height: 104 }} />

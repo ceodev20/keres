@@ -196,6 +196,22 @@ export interface AlertItem {
   lastSeenAt: string;
 }
 
+export interface ApprovalItem {
+  id: string;
+  workspaceId: string;
+  executionId: string;
+  agentId: string;
+  tool: string;
+  risk: string;
+  reason: string;
+  preview: string;
+  state: "pending" | "approved" | "denied" | "cancelled" | "expired";
+  createdAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  decidedBy: string;
+}
+
 export interface BroadcastItem {
   id: string;
   kind: "admin";

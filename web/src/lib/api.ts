@@ -238,6 +238,20 @@ export const api = {
       body: JSON.stringify({ endpoint }),
     });
   },
+  approvals(workspaceId = activeWorkspace) {
+    return request<{ approvals: import("./types").ApprovalItem[] }>(
+      `/v1/pwa/approvals?view=pending&workspaceId=${encodeURIComponent(workspaceId)}`,
+      {},
+      workspaceId,
+    );
+  },
+  decideApproval(id: string, decision: "approved" | "denied", workspaceId = activeWorkspace) {
+    return request<{ approval: import("./types").ApprovalItem }>(
+      `/v1/pwa/approvals/${encodeURIComponent(id)}/decision?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "POST", body: JSON.stringify({ decision }) },
+      workspaceId,
+    );
+  },
   alerts(view: "current" | "past" = "current", workspaceId = activeWorkspace) {
     return request<{ alerts: AlertItem[]; broadcasts: BroadcastItem[] }>(
       `/v1/pwa/alerts?view=${view}&workspaceId=${encodeURIComponent(workspaceId)}`,
