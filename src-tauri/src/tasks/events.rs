@@ -118,6 +118,17 @@ pub enum TaskEvent {
     },
 
     // --- attempt-level lifecycle (separate vocabulary) ------------------------
+    /// Sanitized live replay progress (structural fields only).
+    AttemptProgress {
+        execution_id: String,
+        seq: u64,
+        kind: String,
+        step_seq: Option<u32>,
+        step_index: Option<usize>,
+        step_total: Option<usize>,
+        ok: Option<bool>,
+        summary: String,
+    },
     AttemptFinished {
         task_id: String,
         attempt_id: String,

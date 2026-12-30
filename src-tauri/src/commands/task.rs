@@ -620,6 +620,35 @@ pub async fn task_attempts(
         .map_err(Into::into)
 }
 
+#[tauri::command(rename_all = "camelCase")]
+pub async fn task_attempt_trace(
+    state: State<'_, AppState>,
+    task_id: String,
+    attempt_id: String,
+    limit: Option<usize>,
+    after_seq: Option<u64>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    if attempt_id.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "attempt_id must not be empty",
+        )));
+    }
+    let tasks = state.workspace().tasks.clone();
+    let limit = limit.unwrap_or(200);
+    let after_seq = after_seq.unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || {
+        tasks.read_attempt_trace(&task_id, &attempt_id, limit, after_seq)
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task attempt trace task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
 #[tauri::command]
 pub async fn task_attempt_get(
     state: State<'_, AppState>,

@@ -390,6 +390,7 @@ impl RecordingRunner {
             alerts,
             workflows,
             promote_stash,
+            events,
             finished: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             active: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
@@ -409,6 +410,7 @@ impl RecordingRunner {
             alerts: self.alerts.clone(),
             workflows: Arc::clone(&self.workflows),
             promote_stash: Arc::clone(&self.promote_stash),
+            events: Arc::clone(&self.events),
             finished: Arc::clone(&self.finished),
             active: Arc::clone(&self.active),
         }
@@ -739,12 +741,15 @@ impl RecordingRunner {
         let trace_execution_id = execution_id.clone();
         let trace_seq = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let trace_seq_sink = std::sync::Arc::clone(&trace_seq);
+        let progress_events = Arc::clone(&self.events);
+        let progress_execution_id = execution_id.clone();
         let progress: crate::human::playback::PlaybackProgressSink =
             std::sync::Arc::new(move |event: crate::human::playback::PlaybackProgress| {
                 let Some(marked) = scheduled_run_log_line(&event) else {
                     return;
                 };
-                let _ = crate::tasks::trace::append_event(
+                let summary: String = marked.chars().take(240).collect();
+                if let Ok(seq) = crate::tasks::trace::append_event(
                     &trace_tasks_dir,
                     &trace_execution_id,
                     &trace_seq_sink,
@@ -755,9 +760,20 @@ impl RecordingRunner {
                         "stepIndex": event.step_index,
                         "stepTotal": event.step_total,
                         "ok": event.ok,
-                        "summary": marked.chars().take(240).collect::<String>(),
+                        "summary": summary,
                     }),
-                );
+                ) {
+                    progress_events.publish(crate::tasks::events::TaskEvent::AttemptProgress {
+                        execution_id: progress_execution_id.clone(),
+                        seq,
+                        kind: event.event.clone(),
+                        step_seq: event.step_seq,
+                        step_index: event.step_index,
+                        step_total: event.step_total,
+                        ok: event.ok,
+                        summary,
+                    });
+                }
                 let mut log = log_sink.lock().expect("scheduled run log lock");
                 if log.len() < SCHEDULED_RUN_LOG_CAP {
                     log.push(marked);

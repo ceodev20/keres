@@ -40,7 +40,7 @@ pub fn append_event(
     execution_id: &str,
     seq: &AtomicU64,
     mut event: Value,
-) -> std::io::Result<()> {
+) -> std::io::Result<u64> {
     let path = trace_path(tasks_dir, execution_id)
         .map_err(|error| std::io::Error::other(error.message))?;
     if let Some(parent) = path.parent() {
@@ -59,7 +59,7 @@ pub fn append_event(
     let line = serde_json::to_vec(&event).map_err(std::io::Error::other)?;
     file.write_all(&line)?;
     file.write_all(b"\n")?;
-    Ok(())
+    Ok(seq_no)
 }
 
 /// Reads a bounded, ordered trace. Missing trace files return an empty list

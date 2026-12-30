@@ -359,6 +359,7 @@ pub(crate) fn build_tasks(
                 storage.workflows_dir.clone(),
             )),
             Arc::clone(promote_stash),
+            Arc::clone(&events),
         )),
         events,
     );
@@ -718,6 +719,7 @@ pub fn run() {
             commands::task::task_duplicate,
             commands::task::task_attempts,
             commands::task::task_attempt_get,
+            commands::task::task_attempt_trace,
             commands::task::task_attempt_failure_artifact,
             commands::task::task_attempt_open_failure,
             commands::task::task_deliveries,
