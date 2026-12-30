@@ -351,6 +351,7 @@ pub struct RecordingRunner {
             std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
         >,
     >,
+    events: Arc<crate::tasks::events::TaskEventBus>,
     finished: Arc<std::sync::Mutex<std::collections::HashMap<String, ExecutionRecord>>>,
     active: Arc<std::sync::Mutex<std::collections::HashMap<String, ActiveReplay>>>,
 }
@@ -373,6 +374,7 @@ impl RecordingRunner {
                 std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
             >,
         >,
+        events: Arc<crate::tasks::events::TaskEventBus>,
     ) -> Self {
         Self {
             agent: AgentServiceRunner::new(
