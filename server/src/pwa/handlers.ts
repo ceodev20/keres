@@ -10,6 +10,13 @@ import { sendMagicLink, validEmail } from "../supabase-auth.js";
 import type { LinkStore } from "../store.js";
 import { parseAlertPolicy, onRunStarted, onRunTerminal, clearRunAlerts } from "./alerts.js";
 import {
+  cancelApproval,
+  createApproval,
+  decideApproval,
+  getApproval,
+  listApprovals,
+} from "./approvals.js";
+import {
   ABSOLUTE_SESSION_TTL_MS,
   MAX_PASSKEY_FAILURES,
   PASSKEY_ITERATIONS,
@@ -829,6 +836,103 @@ export function createPwaGateway(deps: PwaDeps) {
       return json({ ok: true });
     }
 
+    if (req.method === "POST" && path === "/v1/pwa/approvals") {
+      const ctx = await accountContext(req, env, deps, true);
+      if (!ctx) return fail("AUTH_REQUIRED", "Sign in to request approval.", 401);
+      const body = await readJson(req);
+      const executionId = String(body.executionId ?? "").trim();
+      const tool = String(body.tool ?? "").trim();
+      if (!executionId || !tool)
+        return fail("AUTH_INVALID_REQUEST", "executionId and tool are required.", 400);
+      const row = await createApproval(env, {
+        accountId: ctx.accountId,
+        workspaceId: String(body.workspaceId ?? ""),
+        executionId,
+        agentId: String(body.agentId ?? ""),
+        tool: tool.slice(0, 200),
+        risk: String(body.risk ?? "normal").slice(0, 40),
+        reason: String(body.reason ?? "").slice(0, 500),
+        preview: String(body.preview ?? "").slice(0, 1200),
+        ttlMs: Number(body.ttlMs) || undefined,
+      });
+      if (!row)
+        return fail("APPROVAL_NOT_RECORDED", "The approval request could not be recorded.", 502);
+      return json({ approval: { ...row, accountId: undefined } }, 201);
+    }
+    if (req.method === "GET" && path === "/v1/pwa/approvals") {
+      const ctx = await accountContext(req, env, deps, true);
+      if (!ctx) return fail("AUTH_REQUIRED", "Sign in to view approvals.", 401);
+      const view = url.searchParams.get("view") === "all" ? "all" : "pending";
+      const rows = await listApprovals(
+        env,
+        ctx.accountId,
+        url.searchParams.get("workspaceId") ?? "",
+        view,
+      );
+      return json({ approvals: rows.map((row) => ({ ...row, accountId: undefined })) });
+    }
+    {
+      const match = /^\/v1\/pwa\/approvals\/([^/]+)\/?$/.exec(path);
+      if (match && req.method === "GET") {
+        const ctx = await accountContext(req, env, deps, true);
+        if (!ctx) return fail("AUTH_REQUIRED", "View approval requires sign in.", 401);
+        const row = await getApproval(
+          env,
+          ctx.accountId,
+          url.searchParams.get("workspaceId") ?? "",
+          decodeURIComponent(match[1]),
+        );
+        if (!row) return fail("AUTH_INVALID_REQUEST", "Unknown approval.", 404);
+        return json({ approval: { ...row, accountId: undefined } });
+      }
+    }
+    {
+      const match = /^\/v1\/pwa\/approvals\/([^/]+)\/decision\/?$/.exec(path);
+      if (match && req.method === "POST") {
+        const ctx = await accountContext(req, env, deps, true);
+        if (!ctx) return fail("AUTH_REQUIRED", "Sign in to decide approval.", 401);
+        const body = await readJson(req);
+        const decision =
+          body.decision === "denied" ? "denied" : body.decision === "approved" ? "approved" : "";
+        if (!decision)
+          return fail("AUTH_INVALID_REQUEST", "decision must be approved or denied.", 400);
+        const row = await decideApproval(
+          env,
+          ctx.accountId,
+          url.searchParams.get("workspaceId") ?? "",
+          decodeURIComponent(match[1]),
+          decision,
+          ctx.session?.sessionId ?? "bearer",
+        );
+        if (!row)
+          return fail(
+            "APPROVAL_CONFLICT",
+            "Approval is expired, already decided, or not found.",
+            409,
+          );
+        return json({ approval: { ...row, accountId: undefined } });
+      }
+    }
+    {
+      const match = /^\/v1\/pwa\/approvals\/([^/]+)\/cancel\/?$/.exec(path);
+      if (match && req.method === "POST") {
+        const ctx = await accountContext(req, env, deps, true);
+        if (!ctx) return fail("AUTH_REQUIRED", "Sign in to cancel approval.", 401);
+        const row = await cancelApproval(
+          env,
+          ctx.accountId,
+          url.searchParams.get("workspaceId") ?? "",
+          decodeURIComponent(match[1]),
+        );
+        if (!row)
+          return fail(
+            "APPROVAL_CONFLICT",
+            "Approval is expired, already decided, or not found.",
+            409,
+          );
+        return json({ approval: { ...row, accountId: undefined } });
+      }
+    }
     if (req.method === "GET" && path === "/v1/pwa/alerts") {
       const ctx = await accountContext(req, env, deps, true);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to view alerts.", 401);

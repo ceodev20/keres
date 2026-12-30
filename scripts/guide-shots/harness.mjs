@@ -761,11 +761,37 @@ try {
     }
   }
   const callbacks = new Map();
+  const eventListeners = new Map();
   let nextCallbackId = 1;
+  E2E.emit = (eventName, payload) => {
+    const handlers = eventListeners.get(eventName) || [];
+    for (const id of handlers) {
+      const callback = callbacks.get(id);
+      if (typeof callback === "function") {
+        try { callback({ event: eventName, id, payload }); } catch (error) { console.error("E2E emit handler failed", error); }
+      }
+    }
+  };
   async function invoke(cmd, args) {
     if (cmd === "plugin:opener|open_url" || cmd === "plugin:shell|open") return null;
-    if (cmd === "plugin:event|listen") return 1;
-    if (cmd === "plugin:event|unlisten") return null;
+    if (cmd === "plugin:event|listen") {
+      const eventName = args && args.event;
+      const handlerId = args && args.handler;
+      if (eventName && Number.isInteger(handlerId)) {
+        const list = eventListeners.get(eventName) || [];
+        if (!list.includes(handlerId)) list.push(handlerId);
+        eventListeners.set(eventName, list);
+      }
+      return 1;
+    }
+    if (cmd === "plugin:event|unlisten") {
+      const eventName = args && args.event;
+      const handlerId = args && args.handler;
+      if (eventName && Number.isInteger(handlerId)) {
+        eventListeners.set(eventName, (eventListeners.get(eventName) || []).filter((id) => id !== handlerId));
+      }
+      return null;
+    }
     if (typeof cmd === "string" && cmd.startsWith("plugin:log|")) return null;
     if (cmd === "session_pages") return JSON.parse(JSON.stringify(E2E.pages));
     if (cmd === "human_live_tabs") {
@@ -851,6 +877,18 @@ try {
       assertIpcSteps(workflow.steps, "workflow_save");
       E2E.savedWorkflow = JSON.parse(JSON.stringify(workflow));
       return { ...E2E.savedWorkflow, workflowId: workflow.workflowId || "wf_e2e", revision: 1 };
+    }
+    if (cmd === "task_attempt_trace") {
+      const attemptId = (args && args.attemptId) || "attempt_e2e";
+      return {
+        executionId: "exec_e2e",
+        taskId: args && args.taskId,
+        attemptId,
+        attemptStatus: "running",
+        events: [],
+        returned: 0,
+        truncated: false,
+      };
     }
     if (cmd === "task_create") {
       E2E.taskCreate = JSON.parse(JSON.stringify(args));
