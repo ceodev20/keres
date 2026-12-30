@@ -76,7 +76,7 @@ pub fn spawn(
         }
         let local_id = request.id.clone();
         let workspace = workspace_id.clone();
-        let service_weak = service.clone();
+        let service_weak = Arc::downgrade(&service);
         let _ = std::thread::Builder::new()
             .name(format!("approval-relay-{local_id}"))
             .spawn(move || {
