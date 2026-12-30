@@ -41,7 +41,7 @@ pub fn spawn(
         else {
             return;
         };
-        let risk = serde_json::to_value(&request.risk)
+        let risk = serde_json::to_value(request.risk)
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_else(|| "normal".to_string());
