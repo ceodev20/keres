@@ -5,6 +5,7 @@
 //! the Session → Automation pipeline. Keres remains browser/profile/
 //! automation software — agents are a capability (AGENTS.md §4).
 
+pub mod approval_relay;
 pub mod approvals;
 pub mod compiler;
 pub mod events;

@@ -675,6 +675,45 @@ impl ControlClient {
             .into_json()
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
+    pub fn create_pwa_approval(
+        &self,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, KeresError> {
+        let response = self
+            .request("POST", "/v1/pwa/approvals")
+            .send_json(body)
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn get_pwa_approval(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        let path = format!(
+            "/v1/pwa/approvals/{}?workspaceId={}",
+            encode_query(id),
+            encode_query(workspace_id)
+        );
+        let response = self.request("GET", &path).call().map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn cancel_pwa_approval(&self, workspace_id: &str, id: &str) -> Result<(), KeresError> {
+        let path = format!(
+            "/v1/pwa/approvals/{}/cancel?workspaceId={}",
+            encode_query(id),
+            encode_query(workspace_id)
+        );
+        self.request("POST", &path).call().map_err(transport)?;
+        Ok(())
+    }
+
     pub fn send_alert(&self, body: serde_json::Value) -> Result<(), KeresError> {
         self.request("POST", "/v1/pwa/notifications")
             .send_json(body)

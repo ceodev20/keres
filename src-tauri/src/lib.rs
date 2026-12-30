@@ -255,7 +255,7 @@ pub(crate) fn build_agents(
         Arc::clone(sessions),
         Arc::clone(automation),
         Arc::new(agent::memory::MemoryStore::new(storage.agents_dir.clone())),
-        events,
+        Arc::clone(&events),
         Arc::new(EnterprisePermissionAudit {
             enterprise: Arc::clone(enterprise),
         }),
@@ -264,11 +264,14 @@ pub(crate) fn build_agents(
     );
     // Stage 21 housekeeping: deterministic expiry pass at startup.
     agent_runtime.sweep_memory_at_startup();
-    Ok(Arc::new(agent::AgentService::new(
-        store,
-        providers,
-        agent_runtime,
-    )))
+    let service = Arc::new(agent::AgentService::new(store, providers, agent_runtime));
+    agent::approval_relay::spawn(
+        events,
+        Arc::downgrade(&service),
+        Arc::clone(auth),
+        storage.workspace_id.clone(),
+    );
+    Ok(service)
 }
 
 /// Stage 22 audit sink: funnels permission/approval events into the existing
