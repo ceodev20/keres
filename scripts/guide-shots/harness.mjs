@@ -1,3 +1,5 @@
+import { productFixtures } from "./product-fixtures.mjs";
+
 /**
  * Guide screenshot harness (fixtures + browser init script).
  *
@@ -672,6 +674,7 @@ export function fixtures(variant = "default") {
     enterprise_status: { mode: "personal" },
     enterprise_audit_query: [],
     session_list: [],
+    ...productFixtures,
   };
 }
 

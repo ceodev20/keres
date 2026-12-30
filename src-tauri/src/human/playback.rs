@@ -6456,6 +6456,42 @@ fn execute_http_step(
     Ok(())
 }
 
+/// Persists a structural replay checkpoint (no variables/page content).
+fn write_replay_checkpoint(
+    storage: &crate::storage::StoragePaths,
+    run_id: &str,
+    step_index: usize,
+    step_seq: u32,
+    step_total: usize,
+    page_id: &str,
+    state: &str,
+) {
+    let safe: String = run_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .take(80)
+        .collect();
+    if safe.is_empty() {
+        return;
+    }
+    let dir = storage.tasks_dir.join("checkpoints");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let payload = serde_json::json!({
+        "executionId": run_id,
+        "state": state,
+        "stepIndex": step_index + 1,
+        "stepSeq": step_seq,
+        "stepTotal": step_total,
+        "pageId": page_id,
+        "updatedAtMs": crate::runtime::model::now_millis(),
+    });
+    if let Ok(bytes) = serde_json::to_vec_pretty(&payload) {
+        let _ = crate::storage::atomic_write(&dir.join(format!("{safe}.json")), &bytes);
+    }
+}
+
 fn locator_for(step: &HumanStep) -> Option<Locator> {
     // A custom-element host's TAG is its stable identity. Recorded descendant
     // paths through utility classes go stale as sites rotate them (Reddit's
@@ -11109,6 +11145,17 @@ pub fn playback_recording_with_ai(
         }
         let step = &recording.steps[step_idx];
         if run_is_paused(&options.run_id) {
+            if let Some(paths) = storage.as_ref() {
+                write_replay_checkpoint(
+                    paths,
+                    &options.run_id,
+                    step_idx,
+                    step.seq,
+                    recording.steps.len(),
+                    &page_id,
+                    "paused",
+                );
+            }
             options.emit(
                 "healing",
                 format!(
@@ -11135,6 +11182,17 @@ pub fn playback_recording_with_ai(
                 failed_step = None;
                 error = Some(REPLAY_STOPPED_MSG.to_string());
                 break;
+            }
+            if let Some(paths) = storage.as_ref() {
+                write_replay_checkpoint(
+                    paths,
+                    &options.run_id,
+                    step_idx,
+                    step.seq,
+                    recording.steps.len(),
+                    &page_id,
+                    "resumed",
+                );
             }
             options.emit(
                 "healing",
