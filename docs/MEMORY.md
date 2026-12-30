@@ -5742,3 +5742,11 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - Added `workflows/recipes.rs` catalog (RECIPE_CATALOG_VERSION 1) with `http_get_to_variable`, `http_api_request`, and `notify_only`, plus MCP `workflow_recipe_list` and `workflow_from_recipe` (static validation only, draft instantiation via existing pipeline; tool count 150). Secret recipe inputs remain placeholders.
 - Public test repo CI run `52634123548` on `1fb75e7` passed all jobs. No installer release cut (v0.2.0 remains only release).
 - Remaining: full PWA approvals/takeover/auth-resume, product mocks/streaming UI, and live VPS deployment validation.
+
+
+### Live task progress event and attempt trace command (Dec 29 2026)
+
+- Added TaskEvent::AttemptProgress {executionId, seq, kind, stepSeq, stepIndex, stepTotal, ok, summary}; RecordingRunner emits it from the same sanitized trace callback used for JSONL traces and keeps sequence monotonic. Trace append_event now returns assigned seq.
+- Added Tauri command task_attempt_trace(taskId, attemptId, limit?, afterSeq?) exposing bounded persisted traces.
+- Public CI run `52683920461` on `07c6d6b` passed all jobs. No installer release cut.
+- Remaining: frontend live progress display and shared mock fixtures/event bridge, PWA approvals/takeover/auth-resume, and live VPS deployment validation.
